@@ -177,7 +177,7 @@ const Speech = window.Speech = (() => {
           lg.events.push('error: ' + e.error);
           if (e.error === 'interrupted' || e.error === 'canceled') return res();
           if (w + 1 < ways.length) { failedWay++; setTimeout(() => go(w + 1), 120); return; }
-          toast('ההקראה נכשלה (' + e.error + '). פתחו כניסת הורים › בדיקת הקראה.'); res();
+          if (!Speech.warned) { Speech.warned = true; toast('ההקראה נכשלה (' + e.error + '). פתחו כניסת הורים › בדיקת הקראה.'); } res();
         };
         try { ss.resume(); } catch (e) {}
         ss.speak(u);
@@ -226,16 +226,21 @@ const Speech = window.Speech = (() => {
 })();
 
 // ===================== Themes =====================
+// Any child can pick any world; boy/girl only changes how instructions are phrased.
 const THEMES = {
-  space: { name: 'חלל ורובוטים', group: 'בנים', buddy: 'רובי', svg: robot },
-  dino: { name: 'דינוזאורים', group: 'בנים', buddy: 'דינו', svg: dino },
-  magic: { name: 'ממלכת קסמים', group: 'בנות', buddy: 'פיה', svg: fairy },
-  nature: { name: 'חיות וטבע', group: 'בנות', buddy: 'מיצי', svg: kitten }
+  space: { name: 'חלל ורובוטים', levelUp: 'הרובוט שלך השתדרג!' },
+  dino: { name: 'דינוזאורים', levelUp: 'הדינוזאור שלך גדל!' },
+  magic: { name: 'ממלכת קסמים', levelUp: 'הפיה שלך קיבלה כוח קסם חדש!' },
+  nature: { name: 'חיות וטבע', levelUp: 'החתול שלך גדל!' }
 };
-function robot() { return `<svg viewBox="0 0 120 120" class="buddy"><rect x="58" y="6" width="4" height="16" fill="#c7d2e8"/><circle cx="60" cy="6" r="6" fill="var(--accent)"/><rect x="24" y="22" width="72" height="54" rx="16" fill="#dfe6f3"/><rect x="34" y="34" width="52" height="28" rx="10" fill="#1b2a52"/><circle cx="49" cy="48" r="7" fill="#6ee7ff"/><circle cx="71" cy="48" r="7" fill="#6ee7ff"/><rect x="32" y="80" width="56" height="34" rx="10" fill="#c7d2e8"/><circle cx="60" cy="97" r="8" fill="var(--accent)"/><rect x="12" y="84" width="16" height="8" rx="4" fill="#c7d2e8"/><rect x="92" y="84" width="16" height="8" rx="4" fill="#c7d2e8"/></svg>`; }
-function dino() { return `<svg viewBox="0 0 120 120" class="buddy"><path d="M20 100 Q14 70 40 66 L44 40 Q46 18 70 18 Q96 18 96 42 Q96 58 78 60 L70 62 L74 100 Z" fill="#7cc576"/><path d="M48 30 l-6 -10 l10 4 z M58 22 l-2 -12 l9 8 z M70 18 l2 -12 l6 10 z" fill="var(--accent)"/><circle cx="80" cy="36" r="6" fill="#fff"/><circle cx="82" cy="37" r="3" fill="#1d2b1d"/><path d="M76 50 q8 4 14 -2" stroke="#1d2b1d" stroke-width="3" fill="none" stroke-linecap="round"/><ellipse cx="52" cy="84" rx="14" ry="12" fill="#b9e3a6"/><rect x="28" y="96" width="14" height="14" rx="5" fill="#5aa255"/><rect x="58" y="96" width="14" height="14" rx="5" fill="#5aa255"/></svg>`; }
-function fairy() { return `<svg viewBox="0 0 120 120" class="buddy"><ellipse cx="34" cy="60" rx="22" ry="30" fill="#e9d5ff" opacity=".9"/><ellipse cx="86" cy="60" rx="22" ry="30" fill="#e9d5ff" opacity=".9"/><path d="M60 54 L40 108 L80 108 Z" fill="var(--accent)"/><circle cx="60" cy="38" r="18" fill="#ffe0c7"/><path d="M42 36 Q44 14 60 16 Q78 14 78 36 Q70 26 60 28 Q50 26 42 36" fill="#8b4a2b"/><circle cx="54" cy="40" r="2.6" fill="#3a2230"/><circle cx="66" cy="40" r="2.6" fill="#3a2230"/><path d="M55 47 q5 4 10 0" stroke="#3a2230" stroke-width="2.4" fill="none" stroke-linecap="round"/><path d="M48 18 l4 -10 l8 7 l8 -7 l4 10 z" fill="#ffd34d"/><line x1="84" y1="70" x2="104" y2="44" stroke="#ffd34d" stroke-width="3"/><path d="M104 36 l3 7 l7 1 l-5 5 l1 7 l-6 -3 l-6 3 l1 -7 l-5 -5 l7 -1 z" fill="#ffd34d"/></svg>`; }
-function kitten() { return `<svg viewBox="0 0 120 120" class="buddy"><path d="M28 40 L34 12 L52 30 Z M92 40 L86 12 L68 30 Z" fill="#f2a65a"/><circle cx="60" cy="52" r="32" fill="#f2a65a"/><ellipse cx="60" cy="98" rx="28" ry="20" fill="#f2a65a"/><circle cx="48" cy="48" r="5" fill="#2b2118"/><circle cx="72" cy="48" r="5" fill="#2b2118"/><path d="M56 60 h8 l-4 5 z" fill="#d9577a"/><path d="M52 68 q8 6 16 0" stroke="#2b2118" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M26 58 h16 M26 64 h16 M78 58 h16 M78 64 h16" stroke="#7a4a20" stroke-width="2"/><circle cx="100" cy="100" r="8" fill="var(--accent)"/><circle cx="96" cy="96" r="3" fill="#fff" opacity=".7"/></svg>`; }
+// Successes in each world, per player: they make the world's companion grow.
+const buddyKey = (t, pid) => 'buddy|' + (pid || S.player.id) + '|' + t;
+async function buddyCount(t) { return (await DB.get('kv', buddyKey(t))) || 0; }
+async function buddyBump(t) { const n = (await buddyCount(t)) + 1; await DB.put('kv', buddyKey(t), n); return n; }
+function buddyBar(n) {
+  const p = Buddies.progress(n);
+  return `<div class="lvbar"><b>רמה ${p.level + 1}</b><span><i style="width:${Math.round(p.frac * 100)}%"></i></span></div>`;
+}
 const MIC = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
 const SPK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
 const GEM = `<svg viewBox="0 0 24 24" class="gem" aria-hidden="true"><path d="M6 3h12l4 6-10 12L2 9z" fill="#5ad1ff"/><path d="M6 3l4 6h4l4-6M2 9h20M10 9l2 12 2-12" stroke="#1b6e9c" stroke-width="1" fill="none"/><path d="M6 3l4 6L2 9z" fill="#9fe6ff"/></svg>`;
@@ -262,7 +267,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '6';
+const VERSION = '7';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -373,12 +378,14 @@ async function sheetList() {
   Speech.say(g('בחר דף קריאה', 'בחרי דף קריאה'));
 }
 
-function pickTheme() {
+async function pickTheme() {
   setTheme('home');
   const keys = Object.keys(THEMES);
+  const counts = {};
+  for (const k of keys) counts[k] = await buddyCount(k);
   show(`
     <header class="top"><button class="back" id="back">חזרה</button><h1 class="ask">${g('בחר', 'בחרי')} עולם ${SAY(g('באיזה עולם תרצה לשחק? יש ארבעה עולמות: חלל ורובוטים, דינוזאורים, ממלכת קסמים, וחיות וטבע. לחץ על התמונה שאתה אוהב.', 'באיזה עולם תרצי לשחק? יש ארבעה עולמות: חלל ורובוטים, דינוזאורים, ממלכת קסמים, וחיות וטבע. לחצי על התמונה שאת אוהבת.'))}</h1></header>
-    <div class="themes">${keys.map(k => `<button class="theme t-${k}" data-t="${k}">${THEMES[k].svg()}<b>${THEMES[k].name}</b><small>${THEMES[k].group}</small></button>`).join('')}</div>`);
+    <div class="themes">${keys.map(k => `<button class="theme t-${k}" data-t="${k}">${Buddies.svg(k, counts[k])}<b>${THEMES[k].name}</b>${buddyBar(counts[k])}</button>`).join('')}</div>`);
   on('#back', 'click', sheetList);
   on('.theme', 'click', e => { setTheme(e.currentTarget.dataset.t); stageMap(); });
   Speech.say(g('באיזה עולם תרצה לשחק היום?', 'באיזה עולם תרצי לשחק היום?'));
@@ -386,11 +393,11 @@ function pickTheme() {
 
 async function stageMap() {
   const sc = await score(S.player.id, S.sheet.id);
-  const th = THEMES[S.theme];
+  const bc = await buddyCount(S.theme);
   show(`
     <header class="top"><button class="back" id="back">חזרה</button><h1>${esc(S.sheet.title)}</h1><span class="gems">${GEM}<b>${sheetTotal(sc)}</b></span></header>
     <section class="map">
-      <div class="guide">${th.svg()}<p class="bubble" id="mapbubble">${g('בחר שלב. בכל שלב אפשר לזכות עד 100 יהלומים!', 'בחרי שלב. בכל שלב אפשר לזכות עד 100 יהלומים!')}</p>${SAY(g('בחר שלב. שלב אחד: צלילים. שלב שתיים: מילים. שלב שלוש: סיפור. בכל שלב אפשר לזכות עד מאה יהלומים.', 'בחרי שלב. שלב אחד: צלילים. שלב שתיים: מילים. שלב שלוש: סיפור. בכל שלב אפשר לזכות עד מאה יהלומים.'))}</div>
+      <div class="guide"><div class="buddywrap">${Buddies.svg(S.theme, bc)}${buddyBar(bc)}</div><p class="bubble" id="mapbubble">${g('בחר שלב. בכל שלב אפשר לזכות עד 100 יהלומים!', 'בחרי שלב. בכל שלב אפשר לזכות עד 100 יהלומים!')}</p>${SAY(g('בחר שלב. שלב אחד: צלילים. שלב שתיים: מילים. שלב שלוש: סיפור. בכל שלב אפשר לזכות עד מאה יהלומים.', 'בחרי שלב. שלב אחד: צלילים. שלב שתיים: מילים. שלב שלוש: סיפור. בכל שלב אפשר לזכות עד מאה יהלומים.'))}</div>
       <div class="path">${STAGES.map((st, i) => {
         const b = (sc.stages[st.id] || {}).best;
         return `<button class="stage" data-i="${i}"><span class="step">${i + 1}</span><b>${st.name}</b><small>${b != null ? GEM + b : 'עוד לא שיחקת'}</small></button>`;
@@ -442,14 +449,14 @@ async function play(stage) {
     story: g('קרא את המשפט בקול, מילה אחרי מילה.', 'קראי את המשפט בקול, מילה אחרי מילה.')
   }[stage.id];
 
+  let bc = await buddyCount(S.theme);
   function frame(inner) {
-    const th = THEMES[S.theme];
     const pct = Math.round(idx / items.length * 100);
     show(`
       <header class="top"><button class="back" id="back">יציאה</button><h1>${stage.name}</h1><span class="count">${idx + 1} מתוך ${items.length}</span></header>
       <div class="progress"><i style="width:${pct}%"></i></div>
       <section class="stagebox">
-        <div class="guide small">${th.svg()}<p class="bubble" id="bubble"></p>${SAY('', 'bubble')}</div>
+        <div class="guide small"><div class="buddywrap" id="buddy">${Buddies.svg(S.theme, bc)}${buddyBar(bc)}</div><p class="bubble" id="bubble"></p>${SAY('', 'bubble')}</div>
         ${inner}
         <div class="controls">
           <button class="tool" id="hear" aria-label="שמע">${SPK}<span>${g('שמע', 'שמעי')}</span></button>
@@ -527,7 +534,7 @@ async function play(stage) {
   async function settle(ok) {
     if (ok) {
       results[idx] = tries === 0 ? 1 : 0.5;
-      await celebrate();
+      await Promise.all([celebrate(), grow()]);
       bubble(['כל הכבוד!', 'מצוין!', 'יפה מאוד!', 'נהדר!'][Math.floor(Math.random() * 4)]);
       await Speech.say('כל הכבוד');
       next();
@@ -586,6 +593,7 @@ async function play(stage) {
     if (!missed || tries > 0) {
       ws.forEach((_, i) => { const el = app.querySelector(`[data-w="${i}"]`); if (el && !marks[i]) el.className = 'miss'; });
       results[idx] = marks.reduce((a, m) => a + (m || 0), 0) / ws.length;
+      if (results[idx] >= 0.5) await grow();
       if (!missed) { await celebrate(); bubble('כל הכבוד!'); await Speech.say('כל הכבוד'); }
       else { bubble(g('בוא נשמע את המשפט.', 'בואי נשמע את המשפט.')); await hearModel(); }
       setTimeout(next, 900);
@@ -596,6 +604,30 @@ async function play(stage) {
       await Speech.say(g('יפה. נסה שוב את המילים האדומות', 'יפה. נסי שוב את המילים האדומות'));
     }
     return 1;
+  }
+
+  // The companion grows a little with every success; at a new level it shows off.
+  async function grow() {
+    const before = Buddies.levelOf(bc);
+    bc = await buddyBump(S.theme);
+    const after = Buddies.levelOf(bc);
+    const wrap = app.querySelector('#buddy');
+    if (wrap) {
+      wrap.innerHTML = Buddies.svg(S.theme, bc) + buddyBar(bc);
+      wrap.classList.remove('grow'); void wrap.offsetWidth; wrap.classList.add('grow');
+    }
+    if (after > before) await levelUp(after);
+  }
+  async function levelUp(level) {
+    const d = document.createElement('div');
+    d.className = 'levelup';
+    d.innerHTML = `<div class="lucard">${Buddies.svg(S.theme, bc, 'buddy big')}<h2>${esc(THEMES[S.theme].levelUp)}</h2><p>רמה ${level + 1}</p></div>`;
+    document.body.appendChild(d);
+    celebrate(true);
+    await Speech.say(THEMES[S.theme].levelUp);
+    await new Promise(r => setTimeout(r, 1400));
+    d.classList.add('out');
+    setTimeout(() => d.remove(), 400);
   }
 
   function next() {
@@ -613,10 +645,9 @@ async function play(stage) {
     sc.stages[stage.id] = { best: Math.max(prev.best || 0, gems), last: gems, plays: (prev.plays || 0) + 1, at: Date.now() };
     sc.theme = S.theme; sc.at = Date.now();
     await DB.put('scores', key, sc);
-    const th = THEMES[S.theme];
     show(`
       <section class="result">
-        ${th.svg()}
+        ${Buddies.svg(S.theme, bc)}
         <h1 class="ask" id="restitle">${gems === 100 ? 'קריאה מושלמת!' : 'סיימת את השלב!'} ${SAY([gems === 100 ? 'קריאה מושלמת!' : 'סיימת את השלב!', 'קיבלת', gems, 'יהלומים!', g('לחץ על לשלבים כדי לבחור שלב אחר, או על לשחק שוב.', 'לחצי על לשלבים כדי לבחור שלב אחר, או על לשחק שוב.')])}</h1>
         <p class="won">${GEM}<b id="count">0</b></p>
         <p>${prev.best && prev.best > gems ? `השיא שלך בשלב הזה: ${prev.best}` : ''}</p>
@@ -709,8 +740,9 @@ async function admin() {
       <p class="hint">באב-טיפוס הלוח מראה את מי ששיחק בטאבלט הזה. בגרסה לכיתה הוא יאסוף את כל הילדים.</p>
     </section>`);
   const vs = () => {
-    const v = Speech.voiceInfo();
-    app.querySelector('#voicestat').textContent = Speech.hasClips() ? 'ההוראות לילד מושמעות מקבצי שמע מוכנים. הקול של הטאבלט משמש רק למילים שלא הוקלטו.' : (v.ok ? `נמצא קול עברי: ${v.name}` : VOICE_HELP);
+    const v = Speech.voiceInfo(), el = app.querySelector('#voicestat');
+    if (!el) return;
+    el.textContent = Speech.hasClips() ? 'ההוראות לילד מושמעות מקבצי שמע מוכנים. הקול של הטאבלט משמש רק למילים שלא הוקלטו.' : (v.ok ? `נמצא קול עברי: ${v.name}` : VOICE_HELP);
   };
   vs(); setTimeout(vs, 1500);
   on('#testvoice', 'click', () => {
