@@ -3,11 +3,35 @@
 Reads the phrase list from tools/phrases.mjs on stdin. Only missing clips are made.
 Uses a Hebrew neural voice through the edge-tts package.
 """
-import asyncio, json, os, sys
+import asyncio, json, os, re, sys
 import edge_tts
 
 VOICE = os.environ.get("VOICE", "he-IL-HilaNeural")
 OUT = os.path.join(os.path.dirname(__file__), "..", "voice")
+RATE = os.environ.get("RATE", "-5%")
+
+# Words that a voice may read the wrong way without niqqud (mostly commands to the child,
+# which look like past-tense verbs). Only the spoken text changes; clip names stay the same.
+SAY_AS = {
+    "קרא": "קְרָא", "קראי": "קִרְאִי", "לחץ": "לְחַץ", "לחצי": "לַחֲצִי", "לחצו": "לַחֲצוּ",
+    "בחר": "בְּחַר", "בחרי": "בַּחֲרִי", "נסה": "נַסֵּה", "נסי": "נַסִּי", "נסו": "נַסּוּ",
+    "ואמור": "וֶאֱמֹר", "ואמרי": "וְאִמְרִי", "שמע": "שְׁמַע", "שמעי": "שִׁמְעִי",
+    "חלק": "חַלֵּק", "חלקי": "חַלְּקִי", "בקשו": "בַּקְּשׁוּ", "פתחו": "פִּתְחוּ",
+    "תגיד": "תַּגִּיד", "תגידי": "תַּגִּידִי", "ותגידו": "וְתַגִּידוּ", "נשמע": "נִשְׁמַע",
+    "בוא": "בּוֹא", "בואי": "בּוֹאִי", "השתדרג": "הִשְׁתַּדְרֵג", "גדל": "גָּדַל",
+    "אחריי": "אַחֲרַי", "שמעתי": "שָׁמַעְתִּי", "מקשיב": "מַקְשִׁיב", "מקשיבה": "מַקְשִׁיבָה",
+    "המשפט": "הַמִּשְׁפָּט", "הצליל": "הַצְּלִיל", "צלילים": "צְלִילִים", "מילה": "מִלָּה",
+    "המילה": "הַמִּלָּה", "סיפור": "סִפּוּר", "יהלומים": "יַהֲלוֹמִים", "שלב": "שָׁלָב",
+    "השלב": "הַשָּׁלָב", "בשלב": "בַּשָּׁלָב", "דף": "דַּף", "קריאה": "קְרִיאָה", "בקול": "בְּקוֹל",
+    "תרצה": "תִּרְצֶה", "תרצי": "תִּרְצִי", "לזכות": "לִזְכּוֹת", "ממלכת": "מַמְלֶכֶת",
+    "הפיה": "הַפֵּיָה", "כשתסיים": "כְּשֶׁתְּסַיֵּם", "כשתסיימי": "כְּשֶׁתְּסַיְּמִי",
+    "ניסיון": "נִסָּיוֹן", "מתוך": "מִתּוֹךְ", "להקליט": "לְהַקְלִיט", "הקראה": "הַקְרָאָה",
+}
+WORD = re.compile(r"[\u05D0-\u05EA]+")
+
+
+def spoken(text):
+    return WORD.sub(lambda m: SAY_AS.get(m.group(0), m.group(0)), text)
 
 
 async def make(item, sem):
@@ -17,7 +41,7 @@ async def make(item, sem):
     async with sem:
         for attempt in range(3):
             try:
-                await edge_tts.Communicate(item["text"], VOICE, rate="-8%").save(path)
+                await edge_tts.Communicate(spoken(item["text"]), VOICE, rate=RATE).save(path)
                 return True
             except Exception as e:  # network hiccup: try again
                 print("retry", item["name"], e, file=sys.stderr)

@@ -137,21 +137,19 @@ const Speech = window.Speech = (() => {
       a.play().then(() => {}, () => res(false));
     });
   }
-  // Say a phrase, or a list of parts (strings and numbers). Uses clips when every part has one.
+  // Say a phrase, or a list of parts (strings and numbers). Each part with a ready-made clip
+  // plays the clip; a part without one (such as a child's name) uses the device voice.
   async function speak(parts) {
     parts = (Array.isArray(parts) ? parts : [parts]).filter(x => x !== '' && x != null);
     if (!parts.length) return;
     const my = ++token;
     if (player) { try { player.pause(); } catch (e) {} }
-    if (parts.every(p => clips.has(clipName(p)))) {
-      for (const p of parts) {
-        if (my !== token) return;
-        const ok = await playClip(clipName(p));
-        if (ok === false) return say(parts.join(' '));
-      }
-      return;
+    if (!clips.size) return say(parts.join(' '));
+    for (const p of parts) {
+      if (my !== token) return;
+      const ok = clips.has(clipName(p)) ? await playClip(clipName(p)) : false;
+      if (ok === false) { if (my !== token) return; await say(String(p)); }
     }
-    return say(parts.join(' '));
   }
   let failedWay = 0; // remembers which way failed, so later lines start with one that works
   let current = null; // keep a reference: Chrome drops utterances that are garbage-collected
@@ -267,7 +265,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '10';
+const VERSION = '11';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -547,7 +545,7 @@ async function play(stage) {
       next();
     } else if (tries < WORD_TRIES - 1) {
       tries++;
-      bubble(g('כמעט! נסה שוב.', 'כמעט! נסי שוב.'), `(ניסיון ${tries + 1} מתוך ${WORD_TRIES})`);
+      bubble(g('כמעט! נסה שוב.', 'כמעט! נסי שוב.'), 'ניסיון', tries + 1, 'מתוך', WORD_TRIES);
       await Speech.say(g('כמעט. נסה שוב', 'כמעט. נסי שוב'));
     } else {
       results[idx] = 0;
@@ -607,7 +605,7 @@ async function play(stage) {
     } else {
       tries++;
       ws.forEach((_, i) => { const el = app.querySelector(`[data-w="${i}"]`); if (el && !marks[i]) el.className = 'miss'; });
-      bubble(g('יפה! נסה שוב את המילים האדומות.', 'יפה! נסי שוב את המילים האדומות.'), `(ניסיון ${tries + 1} מתוך ${STORY_TRIES})`);
+      bubble(g('יפה! נסה שוב את המילים האדומות.', 'יפה! נסי שוב את המילים האדומות.'), 'ניסיון', tries + 1, 'מתוך', STORY_TRIES);
       await Speech.say(g('יפה. נסה שוב את המילים האדומות', 'יפה. נסי שוב את המילים האדומות'));
     }
     return 1;

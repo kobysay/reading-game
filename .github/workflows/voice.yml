@@ -1,8 +1,11 @@
 name: Make voice clips
 
-# Paused: run it by hand from the Actions tab when the voice clips are wanted.
+# Makes a ready-made clip for every instruction the child hears, whenever the wording changes.
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [app.js, tools/**, .github/workflows/voice.yml]
 
 permissions:
   contents: write
