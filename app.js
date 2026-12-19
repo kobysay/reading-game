@@ -246,8 +246,12 @@ const Speech = window.Speech = (() => {
           if (onInterim) onInterim(text());
           wait(quietMs);
         };
+        const firstRun = !lastStart;
         r.onerror = e => {
-          if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { over = true; clearTimeout(timer); clearTimeout(maxTimer); reject(new Error('not-allowed')); }
+          if (e.error !== 'not-allowed' && e.error !== 'service-not-allowed') return;
+          // iPhone may refuse a restart that was not started by a tap: keep what was heard
+          if (!firstRun) return end();
+          over = true; clearTimeout(timer); clearTimeout(maxTimer); reject(new Error(e.error));
         };
         r.onend = () => {
           if (interim) { finals.push(interim); interim = ''; }
@@ -303,6 +307,48 @@ document.addEventListener('click', e => {
   if (!v.ok && !Speech.hasClips()) toast(VOICE_HELP);
 }, true);
 const VOICE_HELP = 'לא נמצא במכשיר קול שמקריא עברית. באנדרואיד: הגדרות › מערכת › שפות וקלט › פלט של טקסט לדיבור › מנוע Google › התקנת נתוני קול › עברית. באייפד: הגדרות › נגישות › תוכן מוקרא › קולות › עברית.';
+// ===================== Microphone permission =====================
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// Ask for the microphone (this shows the browser's own "allow" popup when it has not been answered yet).
+async function ensureMic() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return 'unsupported';
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+    s.getTracks().forEach(t => t.stop());
+    return 'ok';
+  } catch (e) { return e.name === 'NotAllowedError' || e.name === 'SecurityError' ? 'denied' : 'error'; }
+}
+// A window that asks for the microphone again and, if the browser blocks it, says how to allow it.
+function micHelp(why) {
+  return new Promise(done => {
+    const d = document.createElement('div');
+    d.className = 'levelup mic-help';
+    const steps = why === 'service-not-allowed' && IS_IOS
+      ? '<li>בהגדרות של המכשיר: כללי › מקלדת › להפעיל את <b>הכתבה</b>.</li><li>ואז לחזור למשחק ולנסות שוב.</li>'
+      : IS_IOS
+        ? '<li>ב-Safari: ללחוץ על <b>aA</b> (או על סמל ההגדרות) בשורת הכתובת › <b>הגדרות אתר</b> › <b>מיקרופון</b> › לאפשר.</li><li>אם זה לא עוזר: הגדרות המכשיר › Safari › מיקרופון › לשאול או לאפשר.</li><li>ואז לרענן את הדף.</li>'
+        : '<li>ב-Chrome: ללחוץ על הסמל שליד כתובת האתר › <b>הרשאות</b> › <b>מיקרופון</b> › לאפשר.</li><li>ואז לרענן את הדף.</li>';
+    d.innerHTML = `<div class="lucard mic-card">
+      <div class="mic big-mic">${MIC}</div>
+      <h2 class="ask">צריך לאשר את המיקרופון ${SAY('כדי שאשמע אותך קורא, צריך לאשר את המיקרופון. לחצו על הכפתור הצהוב, ואז על אישור.')}</h2>
+      <p>כדי שהמשחק ישמע את הקריאה, לחצו על הכפתור ואז על <b>אישור</b> או <b>לאפשר</b> בחלון שנפתח.</p>
+      <button class="go" id="micallow">לאשר מיקרופון</button>
+      <div id="micsteps" hidden><p><b>החלון לא נפתח? הדפדפן חוסם את המיקרופון. כך פותחים אותו:</b></p><ol>${steps}</ol>
+      <p class="hint">אם פתחתם את הקישור מתוך אפליקציה אחרת (למשל וואטסאפ), פתחו אותו ב-${IS_IOS ? 'Safari' : 'Chrome'}.</p></div>
+      <div class="row"><button class="ghost" id="micclose">סגירה</button></div></div>`;
+    document.body.appendChild(d);
+    const close = ok => { d.remove(); done(ok); };
+    if (why === 'service-not-allowed') d.querySelector('#micsteps').hidden = false;
+    d.querySelector('#micallow').onclick = async () => {
+      const m = await ensureMic();
+      if (m === 'ok' && why !== 'service-not-allowed') return close(true);
+      d.querySelector('#micsteps').hidden = false;
+    };
+    d.querySelector('#micclose').onclick = () => close(false);
+    Speech.say('כדי שאשמע אותך קורא, צריך לאשר את המיקרופון. לחצו על הכפתור הצהוב, ואז על אישור.');
+  });
+}
+
 function toast(text) {
   let el = document.getElementById('toast');
   if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el); }
@@ -310,7 +356,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '12';
+const VERSION = '13';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -388,7 +434,10 @@ function newPlayer() {
       const r = await Speech.listen().done;
       if (r.text) { name.value = bare(r.text).split(' ').slice(0, 2).join(' '); check(); }
       app.querySelector('#namehint').textContent = r.text ? 'אם השם לא נכון, אפשר לתקן אותו' : 'לא שמעתי, נסו שוב';
-    } catch (err) { app.querySelector('#namehint').textContent = 'המיקרופון לא זמין, אפשר להקליד'; }
+    } catch (err) {
+      app.querySelector('#namehint').textContent = 'המיקרופון לא זמין, אפשר להקליד';
+      if (/not-allowed/.test(err.message)) micHelp(err.message);
+    }
     btn.classList.remove('live');
   });
   on('#back', 'click', home);
@@ -448,7 +497,13 @@ async function stageMap() {
       }).join('')}</div>
     </section>`);
   on('#back', 'click', pickTheme);
-  on('.stage', 'click', e => play(STAGES[+e.currentTarget.dataset.i]));
+  on('.stage', 'click', async e => {
+    const st = STAGES[+e.currentTarget.dataset.i];
+    // ask for the microphone now, inside the tap, so the browser shows its popup
+    const m = await ensureMic();
+    if (m === 'denied' && !(await micHelp('denied'))) return;
+    play(st);
+  });
   Speech.say(g('בחר שלב', 'בחרי שלב'));
 }
 
@@ -572,7 +627,9 @@ async function play(stage) {
         else verdict = heard.some(hit) ? 1 : 0;
       }
     } catch (err) {
-      bubble(err.message === 'not-allowed' || err.name === 'NotAllowedError' ? 'צריך לאשר גישה למיקרופון' : 'המיקרופון לא עבד, נסו שוב');
+      const denied = /not-allowed/.test(err.message) || err.name === 'NotAllowedError';
+      bubble(denied ? 'צריך לאשר גישה למיקרופון' : 'המיקרופון לא עבד, נסו שוב');
+      if (denied) micHelp(err.message);
       mic.onclick = attempt;
       mic.classList.remove('live'); busy = false; return;
     }

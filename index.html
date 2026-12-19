@@ -222,14 +222,20 @@ h1{font-size:clamp(28px,4.6vw,44px);letter-spacing:0}
 .lucard h2{font-size:32px}.lucard p{font-size:26px;display:inline-block;background:#ffd23f;border:4px solid var(--ol);border-radius:99px;padding:2px 22px;color:var(--ol);text-shadow:none;margin-top:8px}
 .burst{position:absolute;left:50%;top:40%;width:22px;height:22px;clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%);background:#ffe14d;animation:burst 1s ease-out forwards;pointer-events:none}
 @keyframes burst{from{transform:translate(-50%,-50%) scale(.3);opacity:1}to{transform:translate(calc(-50% + var(--x)),calc(-50% + var(--y))) scale(1.4) rotate(200deg);opacity:0}}
+.mic-help{z-index:30}
+.mic-card{max-width:560px;margin:16px;color:#fff;text-align:start;max-height:92vh;overflow:auto}
+.mic-card h2{justify-content:center;font-size:28px}.mic-card p{display:block;background:none;border:0;color:#fff;text-shadow:none;padding:0;margin:8px 0;font-weight:500}.mic-card p,.mic-card li{font-size:18px;line-height:1.5}
+.mic-card ol{padding-inline-start:22px;margin:6px 0}.mic-card .hint{opacity:.85}
+.mic-card .go{display:block;margin:10px auto}.mic-card .row{justify-content:center;margin-top:8px}
+.mic-card .big-mic{width:96px;height:96px;margin:0 auto 6px;display:grid;place-items:center}.mic-card .big-mic svg{width:46px;height:46px}
 @media (max-width:640px){.path{grid-template-columns:1fr}.target.sound{min-width:0}.controls{gap:16px}.guide .buddy,.guide.small .buddy{width:96px;height:96px}.mic{width:110px;height:110px}}
 @media (prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <main id="app"><p class="big">טוען...</p></main>
-<script src="audio.js?v=12"></script>
-<script src="buddies.js?v=12"></script>
-<script src="app.js?v=12"></script>
+<script src="audio.js?v=13"></script>
+<script src="buddies.js?v=13"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>
