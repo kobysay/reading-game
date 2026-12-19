@@ -30,6 +30,7 @@ const DB = (() => {
     get: (s, k) => tx(s, 'readonly', st => st.get(k)),
     put: (s, k, v) => tx(s, 'readwrite', st => { st.put(v, k); }),
     del: (s, k) => tx(s, 'readwrite', st => { st.delete(k); }),
+    clear: s => tx(s, 'readwrite', st => { st.clear(); }),
     all: async s => {
       const d = await open();
       return new Promise((res, rej) => {
@@ -385,7 +386,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '23';
+const VERSION = '24';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -440,8 +441,9 @@ function newPlayer() {
     <header class="top"><button class="back" id="back">חזרה</button><h1>שחקן חדש</h1></header>
     <section class="card form">
       <p class="big ask">מה השם שלך? ${SAY(Speech.canListen ? 'מה השם שלך? לחצו על המיקרופון הכתום ותגידו את השם בקול. אפשר גם לבקש מאבא או מאמא להקליד אותו.' : 'מה השם שלך? בקשו מאבא או מאמא להקליד את השם.')}</p>
-      <div class="row"><input id="pname" autocomplete="off" placeholder="השם שלי" maxlength="20">
+      <div class="row"><input id="pname" autocomplete="off" placeholder="השם הפרטי שלי" maxlength="20">
       ${Speech.canListen ? `<button class="mic small" id="saymic" aria-label="אמור את שמך">${MIC}</button>` : ''}</div>
+      <p class="hint">להורים: מספיק שם פרטי, בלי שם משפחה. <a href="privacy.html">פרטיות</a></p>
       <p class="hint ask" id="namehint">${Speech.canListen ? 'אפשר ללחוץ על המיקרופון ולהגיד את השם' : ''}</p>
       <p class="big ask">אני ${SAY('אתה בן או את בת? לחצו על הכפתור הנכון: בן, או בת.')}</p>
       <div class="row gender"><button class="choice" data-g="m">בן</button><button class="choice" data-g="f">בת</button></div>
@@ -911,11 +913,29 @@ async function admin() {
           const t = sheetTotal(sc); tot += t;
           return `<td><b>${t}</b><small>${STAGES.map(st => `${st.name} ${(sc.stages[st.id] || {}).best ?? '-'}`).join(' · ')}</small></td>`;
         }).join('');
-        return `<tr><td>${esc(p.name)}</td>${cells}<td><b>${tot}</b></td></tr>`;
+        return `<tr><td>${esc(p.name)} <button class="ghost del" data-delp="${esc(p.id)}" aria-label="מחיקת ${esc(p.name)}">מחיקה</button></td>${cells}<td><b>${tot}</b></td></tr>`;
       }).join('') || `<tr><td colspan="${ss.length + 2}" class="dim">עוד אין שחקנים</td></tr>`}
       </tbody></table></div>
       <p class="hint">באב-טיפוס הלוח מראה את מי ששיחק בטאבלט הזה. בגרסה לכיתה הוא יאסוף את כל הילדים.</p>
+    </section>
+    <section class="card">
+      <h2>פרטיות</h2>
+      <p>הכל נשמר רק במכשיר הזה. הקול של הילד לא נשמר. <a href="privacy.html">מה נשמר ואיך</a></p>
+      <button class="ghost" id="wipe">מחיקת כל הנתונים במכשיר</button>
     </section>`);
+  on('[data-delp]', 'click', async e => {
+    const p = ps.find(x => x.id === e.currentTarget.dataset.delp);
+    if (!p || !confirm(`למחוק את ${p.name} ואת כל היהלומים שלו?`)) return;
+    await DB.del('players', p.id);
+    for (const r of await DB.all('scores')) if (r.key.startsWith(p.id + '|')) await DB.del('scores', r.key);
+    for (const r of await DB.all('kv')) if (String(r.key).startsWith('buddy|' + p.id + '|')) await DB.del('kv', r.key);
+    admin();
+  });
+  on('#wipe', 'click', async () => {
+    if (!confirm('למחוק את כל הילדים, היהלומים, הקלטות ההורה, דפי הקריאה וקוד ההורים מהמכשיר הזה?')) return;
+    for (const st of ['players', 'scores', 'audio', 'sheets', 'kv']) await DB.clear(st);
+    location.reload();
+  });
   const vs = () => {
     const v = Speech.voiceInfo(), el = app.querySelector('#voicestat');
     if (!el) return;
@@ -1041,6 +1061,23 @@ async function recordSheet(s) {
   });
 }
 
+// ===================== Parent consent (once per device) =====================
+function consent() {
+  setTheme('home');
+  show(`
+    <header class="top"><h1>קוראים עם יהלומים</h1></header>
+    <section class="card form">
+      <h2>לפני שמתחילים: להורים</h2>
+      <p>המשחק מאמן קריאה בעברית עם ניקוד. כדי לשחק הוא שומר במכשיר הזה בלבד את השם הפרטי של הילד, את היהלומים שלו ואת ההקלטות של ההורה. הקול של הילד לא נשמר.</p>
+      <p>הקריאה נבדקת במיקרופון. בדפדפן Chrome הקול נשלח ל-Google לזיהוי, ובספארי ל-Apple. <a href="privacy.html">כל הפרטים בדף הפרטיות</a></p>
+      <label class="row"><input type="checkbox" id="agree" style="width:28px;height:28px;flex:none"> <span>אני ההורה (או האפוטרופוס), קראתי ואני מסכים או מסכימה שהילד ישחק</span></label>
+      <div class="row"><button class="go" id="ok" disabled>אישור, אפשר לשחק</button></div>
+    </section>`);
+  const agree = app.querySelector('#agree'), ok = app.querySelector('#ok');
+  agree.addEventListener('change', () => { ok.disabled = !agree.checked; });
+  ok.addEventListener('click', async () => { await DB.put('kv', 'consent', { at: Date.now(), v: 1 }); home(); });
+}
+
 // ===================== Start =====================
 (async () => {
   try {
@@ -1052,6 +1089,7 @@ async function recordSheet(s) {
     app.innerHTML = '<section class="card"><p class="big">הדפדפן לא מאפשר שמירה. נסו לפתוח את המשחק ב-Chrome או ב-Safari, לא בחלון פרטי.</p></section>';
     return;
   }
+  if (!(await DB.get('kv', 'consent'))) return consent();
   home();
 })();
 window.__test = { syllables, wordMatch, bare };
