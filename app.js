@@ -171,7 +171,10 @@ const Speech = window.Speech = (() => {
     if (!clips.size) return say(parts.join(' '));
     for (const p of parts) {
       if (my !== token) return;
-      const r = clips.has(clipName(p)) ? await playClip(clipName(p)) : 'failed';
+      // A girl hears her own version where the words differ (a clip named text + U+200F).
+      let name = clipName(p);
+      if (typeof p === 'string' && S.player && S.player.gender === 'f' && clips.has(clipHash(p + '\u200f'))) name = clipHash(p + '\u200f');
+      const r = clips.has(name) ? await playClip(name) : 'failed';
       if (my !== token) return;
       if (r === 'failed') await say(String(p));
     }
@@ -385,7 +388,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '21';
+const VERSION = '22';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
