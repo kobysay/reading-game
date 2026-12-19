@@ -25,6 +25,13 @@ const Audio16 = (() => {
     return stream;
   }
 
+  // Throw away the audio engine and the microphone, to start clean.
+  function reset() {
+    releaseMic();
+    if (ctx) { try { ctx.close(); } catch (e) {} }
+    ctx = null;
+  }
+
   function releaseMic() {
     if (stream) stream.getTracks().forEach(t => t.stop());
     stream = null;
@@ -48,12 +55,20 @@ const Audio16 = (() => {
   function record({ maxMs = 6000, silenceMs = 1100, onLevel } = {}) {
     let stopFn, cancelled = false;
     stopFn = () => { cancelled = true; };
-    const done = (async () => {
-      context(); // resume inside the tap
-      const s = await mic();
-      const ac = context(); // and again once the microphone is on (iPhone pauses audio then)
+    context(); // resume inside the tap
+    // iPhone can leave the audio engine stuck after speech recognition or a phone-style audio
+    // session: if no sound arrives, start over once with a new audio engine and microphone.
+    const done = once(false).catch(e => {
+      if (e.message !== 'no-audio' || cancelled) throw e;
+      reset();
+      return once(true);
+    });
+    async function once(retry) {
+      await mic();
+      let ac = context(); // and again once the microphone is on (iPhone pauses audio then)
       if (ac.state !== 'running') await Promise.race([ac.resume().catch(() => {}), new Promise(r => setTimeout(r, 800))]);
-      const src = ac.createMediaStreamSource(s);
+      if (ac.state !== 'running' && !retry) { reset(); await mic(); ac = context(); await Promise.race([ac.resume().catch(() => {}), new Promise(r => setTimeout(r, 800))]); }
+      const src = ac.createMediaStreamSource(await mic());
       const proc = ac.createScriptProcessor(4096, 1, 1);
       live.add(proc); // Safari stops calling a processor that is garbage-collected
       const chunks = [];
@@ -95,7 +110,7 @@ const Audio16 = (() => {
         src.connect(proc);
         proc.connect(ac.destination);
       });
-    })();
+    }
     return { done, stop: () => stopFn && stopFn() };
   }
 
@@ -273,5 +288,5 @@ const Audio16 = (() => {
     } catch (e) { return Promise.resolve(); }
   }
 
-  return { record, trim, play, mfcc, judge, releaseMic, context, chime, SR };
+  return { record, trim, play, mfcc, judge, releaseMic, reset, context, chime, SR };
 })();

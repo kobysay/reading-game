@@ -384,7 +384,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '16';
+const VERSION = '17';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -975,6 +975,8 @@ function editSheet(sheet) {
 }
 
 async function recordSheet(s) {
+  Speech.stop();
+  Audio16.reset(); // start the recording page with a clean audio engine (iPhone can leave it stuck after a game)
   const rows = [];
   for (const st of STAGES) for (let i = 0; i < s[st.field].length; i++) {
     const a = await DB.get('audio', audioKey(s.id, st.field, i));
