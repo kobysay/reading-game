@@ -269,7 +269,16 @@ const Speech = window.Speech = (() => {
     });
     return { done, stop: () => finish() };
   }
-  return { say: speak, tts: say, stop, listen, voiceInfo, hasClips: () => clips.size > 0, canListen: !!Rec };
+  // iPhone and iPad have no speech recognition in a Home Screen web app or inside another app's browser,
+  // and some devices refuse it (Siri or Dictation off). Then the game checks against the parent's recordings.
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let recBroken = ios && (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches) ? 'standalone' : '';
+  return {
+    say: speak, tts: say, stop, listen, voiceInfo, hasClips: () => clips.size > 0,
+    get canListen() { return !!Rec && !recBroken; },
+    get recError() { return recBroken; },
+    markBroken(code) { recBroken = code || 'failed'; }
+  };
 })();
 
 // ===================== Themes =====================
@@ -323,6 +332,21 @@ function micHelp(why) {
   return new Promise(done => {
     const d = document.createElement('div');
     d.className = 'levelup mic-help';
+    if (why === 'rec') {
+      // the microphone works, but this browser cannot turn speech into text
+      d.innerHTML = `<div class="lucard mic-card">
+        <h2 class="ask">זיהוי הדיבור לא זמין כאן ${SAY('המיקרופון מאושר, אבל בדפדפן הזה אי אפשר לבדוק קריאה. בקשו עזרה מאבא או מאמא.')}</h2>
+        <p>המיקרופון מאושר, אבל הדפדפן הזה לא מתרגם דיבור לטקסט${Speech.recError ? ` <bdi dir="ltr">(${esc(Speech.recError)})</bdi>` : ''}.</p>
+        <ol>${IS_IOS
+          ? '<li>פתחו את הקישור ישירות ב-<b>Safari</b>: לא מתוך אפליקציה אחרת (כמו Claude או וואטסאפ) ולא מסמל באפליקציות של המסך הראשי.</li><li>בהגדרות המכשיר: <b>Siri</b> פעיל, ו-כללי › מקלדת › <b>הפעלת הכתבה</b> פעיל.</li>'
+          : '<li>פתחו את הקישור ב-<b>Chrome</b>, לא מתוך אפליקציה אחרת.</li><li>ודאו שאפליקציית Google מותקנת ומעודכנת.</li>'}</ol>
+        <p>בינתיים: אם ההורה מקליט את המילים והסיפור בכניסת הורים, המשחק בודק את הקריאה לפי ההקלטות גם בלי זיהוי דיבור.</p>
+        <div class="row"><button class="go" id="micclose">הבנתי</button></div></div>`;
+      document.body.appendChild(d);
+      d.querySelector('#micclose').onclick = () => { d.remove(); done(false); };
+      Speech.say('המיקרופון מאושר, אבל בדפדפן הזה אי אפשר לבדוק קריאה. בקשו עזרה מאבא או מאמא.');
+      return;
+    }
     const steps = why === 'service-not-allowed' && IS_IOS
       ? '<li>בהגדרות של המכשיר: כללי › מקלדת › להפעיל את <b>הכתבה</b>.</li><li>ואז לחזור למשחק ולנסות שוב.</li>'
       : IS_IOS
@@ -338,7 +362,7 @@ function micHelp(why) {
       <div class="row"><button class="ghost" id="micclose">סגירה</button></div></div>`;
     document.body.appendChild(d);
     const close = ok => { d.remove(); done(ok); };
-    if (why === 'service-not-allowed') d.querySelector('#micsteps').hidden = false;
+    if (why === 'service-not-allowed' || why === 'rec') d.querySelector('#micsteps').hidden = false;
     d.querySelector('#micallow').onclick = async () => {
       const m = await ensureMic();
       if (m === 'ok' && why !== 'service-not-allowed') return close(true);
@@ -356,7 +380,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '13';
+const VERSION = '14';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -531,7 +555,7 @@ async function play(stage) {
   }
   if (stage.id !== 'sounds' && !Speech.canListen && missing) {
     show(`<header class="top"><button class="back" id="back">חזרה</button><h1>${stage.name}</h1></header>
-      <section class="card"><p class="big ask">הדפדפן הזה לא יודע לזהות דיבור. ${SAY('השלב הזה לא עובד בטאבלט הזה. בקשו עזרה מאבא או מאמא.')}</p><p>אפשר לשחק ב-Chrome, או להקליט את המילים בכניסת הורים.</p></section>`);
+      <section class="card"><p class="big ask">הדפדפן הזה לא יודע לזהות דיבור. ${SAY('השלב הזה לא עובד בטאבלט הזה. בקשו עזרה מאבא או מאמא.')}</p><p>${IS_IOS ? 'פתחו את הקישור ישירות ב-Safari (לא מתוך אפליקציה אחרת ולא מסמל במסך הראשי)' : 'אפשר לשחק ב-Chrome'}, או להקליט את ${stage.id === 'story' ? 'הסיפור' : 'המילים'} בכניסת הורים.</p></section>`);
     on('#back', 'click', stageMap); return;
   }
   // Prepare features of the sounds for comparison.
@@ -604,10 +628,10 @@ async function play(stage) {
     const lvl = app.querySelector('#lvl');
     let verdict;
     try {
-      if (stage.id === 'story') verdict = await checkSentence();
+      if (stage.id === 'story' && !feats) verdict = await checkSentence();
       else if (feats) {
         bubble(g('אני מקשיב...', 'אני מקשיבה...'));
-        const rec = Audio16.record({ maxMs: 8000, silenceMs: 1600, onLevel: v => { if (lvl) lvl.style.width = (v * 100) + '%'; } });
+        const rec = Audio16.record({ maxMs: stage.id === 'story' ? 40000 : 8000, silenceMs: stage.id === 'story' ? 3000 : 1600, onLevel: v => { if (lvl) lvl.style.width = (v * 100) + '%'; } });
         mic.onclick = () => rec.stop();
         const pcm = await rec.done;
         mic.onclick = attempt;
@@ -627,16 +651,30 @@ async function play(stage) {
         else verdict = heard.some(hit) ? 1 : 0;
       }
     } catch (err) {
-      const denied = /not-allowed/.test(err.message) || err.name === 'NotAllowedError';
-      bubble(denied ? 'צריך לאשר גישה למיקרופון' : 'המיקרופון לא עבד, נסו שוב');
-      if (denied) micHelp(err.message);
       mic.onclick = attempt;
-      mic.classList.remove('live'); busy = false; return;
+      mic.classList.remove('live'); busy = false;
+      const denied = /not-allowed/.test(err.message) || err.name === 'NotAllowedError';
+      if (!denied) { bubble('המיקרופון לא עבד, נסו שוב'); return; }
+      if (err.name !== 'NotAllowedError' && await ensureMic() === 'ok') {
+        // the microphone is allowed but speech recognition is not: check against the parent's recordings
+        Speech.markBroken(err.message);
+        if (refs.every(Boolean)) {
+          feats = refs.map(p => Audio16.mfcc(Audio16.trim(p) || p, 1));
+          bubble(g('לחץ שוב על המיקרופון וקרא.', 'לחצי שוב על המיקרופון וקראי.'));
+        } else {
+          bubble('בדפדפן הזה אי אפשר לבדוק קריאה');
+          micHelp('rec');
+        }
+        return;
+      }
+      bubble('צריך לאשר גישה למיקרופון');
+      micHelp(err.message);
+      return;
     }
     mic.classList.remove('live'); if (lvl) lvl.style.width = '0';
     busy = false;
     if (verdict === null) { bubble(g('לא שמעתי. נסה שוב, קצת יותר חזק.', 'לא שמעתי. נסי שוב, קצת יותר חזק.')); Speech.say(g('לא שמעתי. נסה שוב', 'לא שמעתי. נסי שוב')); return; }
-    if (stage.id === 'story') return; // the sentence check moves on by itself
+    if (stage.id === 'story' && !feats) return; // the sentence check moves on by itself
     await settle(verdict);
   }
 
