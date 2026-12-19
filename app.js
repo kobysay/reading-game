@@ -267,7 +267,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '7';
+const VERSION = '8';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -440,8 +440,14 @@ async function play(stage) {
   if (refs.every(Boolean) && (stage.id === 'sounds' || !Speech.canListen)) {
     feats = refs.map(p => Audio16.mfcc(Audio16.trim(p) || p, 1));
   }
-  const results = new Array(items.length).fill(null); // 1, 0.5 or 0
+  const results = new Array(items.length).fill(null); // 0..1 per item
   let idx = 0, tries = 0;
+  // Sounds and words: 4 tries before the parent's recording is played. Each failed try lowers the item's value.
+  const WORD_TRIES = 4;
+  // Story: up to 10 tries per sentence. A word earns less the more tries it took.
+  const STORY_TRIES = 10;
+  const wordValue = t => (WORD_TRIES - t) / WORD_TRIES;      // 1, 0.75, 0.5, 0.25
+  const storyValue = t => Math.max(0.1, 1 - t * 0.1);        // 1, 0.9 ... 0.1
 
   const intro = {
     sounds: g('קרא את הצליל. לחץ על המיקרופון ואמור אותו בקול.', 'קראי את הצליל. לחצי על המיקרופון ואמרי אותו בקול.'),
@@ -533,14 +539,14 @@ async function play(stage) {
 
   async function settle(ok) {
     if (ok) {
-      results[idx] = tries === 0 ? 1 : 0.5;
+      results[idx] = wordValue(tries);
       await Promise.all([celebrate(), grow()]);
       bubble(['כל הכבוד!', 'מצוין!', 'יפה מאוד!', 'נהדר!'][Math.floor(Math.random() * 4)]);
       await Speech.say('כל הכבוד');
       next();
-    } else if (tries === 0) {
-      tries = 1;
-      bubble(g('כמעט! נסה שוב.', 'כמעט! נסי שוב.'));
+    } else if (tries < WORD_TRIES - 1) {
+      tries++;
+      bubble(g('כמעט! נסה שוב.', 'כמעט! נסי שוב.'), `(ניסיון ${tries + 1} מתוך ${WORD_TRIES})`);
       await Speech.say(g('כמעט. נסה שוב', 'כמעט. נסי שוב'));
     } else {
       results[idx] = 0;
@@ -548,7 +554,7 @@ async function play(stage) {
       await Speech.say(g('בוא נשמע יחד', 'בואי נשמע יחד'));
       await hearModel();
       bubble(g('עכשיו אתה. לחץ על המיקרופון.', 'עכשיו את. לחצי על המיקרופון.'));
-      tries = 2;
+      tries = WORD_TRIES;
       // a repeat after the model earns nothing but lets the child finish the item
       app.querySelector('#mic').onclick = async () => {
         if (busy) return; busy = true;
@@ -563,12 +569,12 @@ async function play(stage) {
   }
 
   // Story: mark words as they are heard. Words read on the first go earn full value,
-  // words read on a second go earn half.
+  // each later try earns a little less, up to STORY_TRIES tries per sentence.
   const storyWords = [];
   async function checkSentence() {
     const ws = items[idx].split(/\s+/);
     const marks = ws.map((_, i) => (storyWords[idx] || [])[i] || null);
-    const pass = tries === 0 ? 1 : 0.5;
+    const pass = storyValue(tries);
     bubble(g('אני מקשיב... כשתסיים, לחץ שוב על המיקרופון.', 'אני מקשיבה... כשתסיימי, לחצי שוב על המיקרופון.'));
     const paint = heardText => {
       const hw = bare(heardText).split(' ').filter(Boolean);
@@ -590,7 +596,7 @@ async function play(stage) {
     paint(r.text); r.alts.forEach(paint);
     storyWords[idx] = marks;
     const missed = marks.filter(m => !m).length;
-    if (!missed || tries > 0) {
+    if (!missed || tries >= STORY_TRIES - 1) {
       ws.forEach((_, i) => { const el = app.querySelector(`[data-w="${i}"]`); if (el && !marks[i]) el.className = 'miss'; });
       results[idx] = marks.reduce((a, m) => a + (m || 0), 0) / ws.length;
       if (results[idx] >= 0.5) await grow();
@@ -598,9 +604,9 @@ async function play(stage) {
       else { bubble(g('בוא נשמע את המשפט.', 'בואי נשמע את המשפט.')); await hearModel(); }
       setTimeout(next, 900);
     } else {
-      tries = 1;
+      tries++;
       ws.forEach((_, i) => { const el = app.querySelector(`[data-w="${i}"]`); if (el && !marks[i]) el.className = 'miss'; });
-      bubble(g('יפה! נסה שוב את המילים האדומות.', 'יפה! נסי שוב את המילים האדומות.'));
+      bubble(g('יפה! נסה שוב את המילים האדומות.', 'יפה! נסי שוב את המילים האדומות.'), `(ניסיון ${tries + 1} מתוך ${STORY_TRIES})`);
       await Speech.say(g('יפה. נסה שוב את המילים האדומות', 'יפה. נסי שוב את המילים האדומות'));
     }
     return 1;
