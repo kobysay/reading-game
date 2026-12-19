@@ -1,9 +1,7 @@
 name: Make voice clips
 
+# Paused: run it by hand from the Actions tab when the voice clips are wanted.
 on:
-  push:
-    branches: [main]
-    paths: [app.js, tools/**, .github/workflows/voice.yml]
   workflow_dispatch:
 
 permissions:
