@@ -118,22 +118,32 @@ const Speech = window.Speech = (() => {
     voice = vs.find(v => /^he|^iw/i.test(v.lang)) || null;
   }
   if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+  let failedWay = 0; // remembers which way failed, so later lines start with one that works
   let current = null; // keep a reference: Chrome drops utterances that are garbage-collected
   function say(text) {
     return new Promise(res => {
       if (!('speechSynthesis' in window) || !text) return res();
       const ss = speechSynthesis;
       if (!voice) pickVoice();
-      const go = () => {
+      // Some Android engines fail with an explicit voice; fall back to the language alone.
+      const ways = [{ voice, lang: 'he-IL' }, { voice: null, lang: 'he-IL' }, { voice: null, lang: 'iw-IL' }];
+      if (failedWay) ways.splice(0, failedWay);
+      const go = (w = 0) => {
+        const way = ways[w];
         const u = new SpeechSynthesisUtterance(text);
         current = u;
-        u.lang = 'he-IL'; if (voice) u.voice = voice; u.rate = 0.95;
+        u.lang = way.lang; if (way.voice) u.voice = way.voice; u.rate = 0.95;
         Speech.log = Speech.log || [];
-        const t0 = Date.now(), lg = { text: text.slice(0, 30), events: [] };
+        const t0 = Date.now(), lg = { text: text.slice(0, 30), events: [way.lang + (way.voice ? ' + קול' : '')] };
         Speech.log.unshift(lg); Speech.log.length = Math.min(Speech.log.length, 5);
         u.onstart = () => lg.events.push('start ' + (Date.now() - t0) + 'ms');
         u.onend = () => { lg.events.push('end'); res(); };
-        u.onerror = e => { lg.events.push('error: ' + e.error); if (e.error !== 'interrupted' && e.error !== 'canceled') toast('ההקראה נכשלה (' + e.error + '). פתחו כניסת הורים › בדיקת הקראה.'); res(); };
+        u.onerror = e => {
+          lg.events.push('error: ' + e.error);
+          if (e.error === 'interrupted' || e.error === 'canceled') return res();
+          if (w + 1 < ways.length) { failedWay++; setTimeout(() => go(w + 1), 120); return; }
+          toast('ההקראה נכשלה (' + e.error + '). פתחו כניסת הורים › בדיקת הקראה.'); res();
+        };
         try { ss.resume(); } catch (e) {}
         ss.speak(u);
       };
@@ -215,7 +225,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '4';
+const VERSION = '5';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -677,7 +687,7 @@ async function admin() {
         `קולות במכשיר: ${all.length}`,
         `קולות עבריים: ${he.map(x => x.name + ' (' + x.lang + (x.localService ? ', מקומי' : ', ברשת') + ')').join(', ') || 'אין'}`,
         `קול שנבחר: ${v.ok ? v.name : 'אין'}`,
-        `אירועים: ${(Speech.log && Speech.log[0] ? Speech.log[0].events.join(' › ') : '') || 'לא התקבל שום אירוע'}`
+        `אירועים: ${(Speech.log || []).slice(0, 3).reverse().map(l => l.events.join(' › ')).join(' | ') || 'לא התקבל שום אירוע'}`
       ].join('\n');
     };
     setTimeout(report, 4000); report();
