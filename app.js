@@ -324,6 +324,7 @@ async function ensureMic() {
   try {
     const s = await navigator.mediaDevices.getUserMedia({ audio: true });
     s.getTracks().forEach(t => t.stop());
+    Audio16.releaseMic(); // iPhone mutes the older stream now: let the next recording open a fresh one
     return 'ok';
   } catch (e) { return e.name === 'NotAllowedError' || e.name === 'SecurityError' ? 'denied' : 'error'; }
 }
@@ -380,7 +381,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '14';
+const VERSION = '15';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -986,22 +987,32 @@ async function recordSheet(s) {
         </div>`).join('')}</div>`).join('')}
     </section>`);
   on('#back', 'click', () => { Audio16.releaseMic(); admin(); });
+  const recFail = row => err => {
+    const btn = row.querySelector('.rec');
+    if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) { btn.textContent = 'אין הרשאה'; micHelp('denied'); }
+    else if (err && err.message === 'no-audio') { btn.textContent = 'לא הגיע קול, שוב'; toast('המיקרופון לא שלח קול. סגרו אפליקציות אחרות שמשתמשות במיקרופון (שיחה, הקלטה) ונסו שוב.'); }
+    else { btn.textContent = 'שגיאה, שוב'; toast('ההקלטה נכשלה: ' + ((err && (err.name + ' ' + err.message)) || '')); }
+  };
   async function recOne(row) {
     const [field, i] = row.dataset.k.split('|');
     const btn = row.querySelector('.rec');
     btn.textContent = 'מקליט...'; row.classList.add('live');
     const rec = Audio16.record({ maxMs: field === 'story' ? 15000 : 5000, silenceMs: field === 'story' ? 1500 : 900 });
     btn.onclick = () => rec.stop();
-    const pcm = await rec.done;
+    let pcm;
+    try { pcm = await rec.done; }
+    catch (e) { row.classList.remove('live'); btn.onclick = () => recOne(row).catch(recFail(row)); throw e; }
+    // on iPhone, sound plays quietly from the earpiece while the microphone is on
+    if (IS_IOS) Audio16.releaseMic();
     const t = Audio16.trim(pcm);
-    row.classList.remove('live'); btn.textContent = 'הקלטה'; btn.onclick = () => recOne(row);
+    row.classList.remove('live'); btn.textContent = 'הקלטה'; btn.onclick = () => recOne(row).catch(recFail(row));
     if (!t) { btn.textContent = 'לא נשמע, שוב'; return false; }
     await DB.put('audio', audioKey(s.id, field, +i), { pcm: t, at: Date.now() });
     row.classList.add('has'); row.querySelector('.ply').disabled = false;
     return true;
   }
   app.querySelectorAll('.recrow').forEach(row => {
-    row.querySelector('.rec').onclick = () => recOne(row).catch(() => { row.querySelector('.rec').textContent = 'אין מיקרופון'; });
+    row.querySelector('.rec').onclick = () => recOne(row).catch(recFail(row));
     row.querySelector('.ply').onclick = async () => {
       const [field, i] = row.dataset.k.split('|');
       const a = await DB.get('audio', audioKey(s.id, field, +i));
@@ -1012,7 +1023,7 @@ async function recordSheet(s) {
     for (const row of app.querySelectorAll('.recrow:not(.has)')) {
       row.scrollIntoView({ block: 'center', behavior: 'smooth' });
       await new Promise(r => setTimeout(r, 500));
-      try { await recOne(row); } catch (e) { break; }
+      try { await recOne(row); } catch (e) { recFail(row)(e); break; }
       await new Promise(r => setTimeout(r, 400));
     }
   });

@@ -10,12 +10,15 @@ const Audio16 = (() => {
 
   function context() {
     if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-    if (ctx.state === 'suspended') ctx.resume();
+    // iPhone also has an 'interrupted' state (e.g. when the microphone is switched on)
+    if (ctx.state !== 'running') { try { ctx.resume(); } catch (e) {} }
     return ctx;
   }
 
   async function mic() {
-    if (stream && stream.getAudioTracks().some(t => t.readyState === 'live')) return stream;
+    // iPhone mutes an older stream when the page asks for the microphone again: only reuse a working one
+    if (stream && stream.getAudioTracks().some(t => t.readyState === 'live' && !t.muted && t.enabled)) return stream;
+    releaseMic();
     stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
     });
@@ -43,27 +46,40 @@ const Audio16 = (() => {
   // Record until the speaker stops (silence after speech), or until stop() / maxMs.
   // onLevel(0..1) is called while recording, for a level meter.
   function record({ maxMs = 6000, silenceMs = 1100, onLevel } = {}) {
-    let stopFn;
+    let stopFn, cancelled = false;
+    stopFn = () => { cancelled = true; };
     const done = (async () => {
-      const ac = context();
+      context(); // resume inside the tap
       const s = await mic();
+      const ac = context(); // and again once the microphone is on (iPhone pauses audio then)
+      if (ac.state !== 'running') await Promise.race([ac.resume().catch(() => {}), new Promise(r => setTimeout(r, 800))]);
       const src = ac.createMediaStreamSource(s);
       const proc = ac.createScriptProcessor(4096, 1, 1);
+      live.add(proc); // Safari stops calling a processor that is garbage-collected
       const chunks = [];
       const t0 = performance.now();
       let noise = null, heard = false, lastLoud = 0, finished = false;
-      return await new Promise(resolve => {
+      return await new Promise((resolve, reject) => {
+        let got = 0;
+        // a clock of its own, in case the audio stops arriving
+        const wall = setTimeout(() => finish(), maxMs + 1000);
+        const check = setTimeout(() => { if (!got && !finished) { finished = true; clearTimeout(wall); cleanup(); reject(new Error('no-audio')); } }, 2500);
+        const cleanup = () => { try { proc.disconnect(); src.disconnect(); } catch (e) {} live.delete(proc); };
         const finish = () => {
           if (finished) return;
           finished = true;
-          proc.disconnect(); src.disconnect();
+          clearTimeout(wall); clearTimeout(check);
+          cleanup();
           let len = 0; chunks.forEach(c => len += c.length);
           const all = new Float32Array(len); let o = 0;
           chunks.forEach(c => { all.set(c, o); o += c.length; });
           resolve(downsample(all, ac.sampleRate));
         };
         stopFn = finish;
+        if (cancelled) return finish();
         proc.onaudioprocess = e => {
+          if (finished) return;
+          got++;
           const d = e.inputBuffer.getChannelData(0);
           chunks.push(new Float32Array(d));
           let sum = 0; for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
@@ -108,6 +124,7 @@ const Audio16 = (() => {
     return out;
   }
 
+  const live = new Set();
   let playing = null;
   function play(pcm) {
     const ac = context();
