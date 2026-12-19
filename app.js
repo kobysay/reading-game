@@ -288,10 +288,10 @@ const Speech = window.Speech = (() => {
 // Any child can pick any world; boy/girl only changes how instructions are phrased.
 const THEMES = {
   // levelUp: a new level in the same form; evolve: a new form; forms: the five forms' names
-  space: { name: 'חלל ורובוטים', levelUp: 'הרובוט שלך השתדרג!', evolve: 'הרובוט שלך התפתח!', forms: ['מכונית צעצוע', 'מכונית־רובוט', 'רובוט צעיר', 'רובוט־משאית גיבור', 'רובוט הזהב האגדי'] },
-  dino: { name: 'דרקונים ודינוזאורים', levelUp: 'הדרקון שלך גדל!', evolve: 'הדרקון שלך התפתח!', forms: ['ביצת דרקון', 'דרקון תינוק', 'דרקון צעיר', 'דרקון מכונף ענק', 'דרקון האש האגדי'] },
-  magic: { name: 'ממלכת קסמים', levelUp: 'הפיה שלך קיבלה כוח קסם חדש!', evolve: 'הפיה שלך התפתחה!', forms: ['ניצן קסום', 'פיה זעירה', 'פיה מעופפת', 'פיה גדולה', 'מלכת הפיות'] },
-  nature: { name: 'חיות וטבע', levelUp: 'האריה שלך גדל!', evolve: 'האריה שלך התפתח!', forms: ['גור ישן', 'גור אריות', 'אריה צעיר', 'אריה עם רעמה', 'מלך הסוואנה'] }
+  space: { name: 'חלל ורובוטים', levelUp: 'הרובוט שלך השתדרג!', evolve: 'הרובוט שלך התפתח!', forms: ['רובוט כדור', 'רובוט קטן', 'רובוט חוקר', 'רובוט לוחם', 'רובוט הזהב האגדי'] },
+  dino: { name: 'דינוזאורים', levelUp: 'הדינוזאור שלך גדל!', evolve: 'הדינוזאור שלך התפתח!', forms: ['ביצה', 'דינוזאור תינוק', 'דינוזאור צעיר', 'דינוזאור לוחם', 'מלך הדרקונים'] },
+  magic: { name: 'ממלכת קסמים', levelUp: 'הפיה שלך קיבלה כוח קסם חדש!', evolve: 'הפיה שלך התפתחה!', forms: ['ניצן קסום', 'פיה תינוקת', 'פיה קטנה', 'פיה גדולה', 'מלכת הפיות'] },
+  nature: { name: 'חיות וטבע', levelUp: 'החתול שלך גדל!', evolve: 'החתול שלך התפתח!', forms: ['גור ישן', 'גור חתולים', 'חתול צעיר', 'חתול הרפתקן', 'מלך החתולים'] }
 };
 // Successes in each world, per player: they make the world's companion grow.
 const buddyKey = (t, pid) => 'buddy|' + (pid || S.player.id) + '|' + t;
@@ -385,7 +385,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '20';
+const VERSION = '19';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -506,7 +506,7 @@ async function pickTheme() {
   const counts = {};
   for (const k of keys) counts[k] = await buddyCount(k);
   show(`
-    <header class="top"><button class="back" id="back">חזרה</button><h1 class="ask">${g('בחר', 'בחרי')} עולם ${SAY(g('באיזה עולם תרצה לשחק? יש ארבעה עולמות: חלל ורובוטים, דרקונים ודינוזאורים, ממלכת קסמים, וחיות וטבע. לחץ על התמונה שאתה אוהב.', 'באיזה עולם תרצי לשחק? יש ארבעה עולמות: חלל ורובוטים, דרקונים ודינוזאורים, ממלכת קסמים, וחיות וטבע. לחצי על התמונה שאת אוהבת.'))}</h1></header>
+    <header class="top"><button class="back" id="back">חזרה</button><h1 class="ask">${g('בחר', 'בחרי')} עולם ${SAY(g('באיזה עולם תרצה לשחק? יש ארבעה עולמות: חלל ורובוטים, דינוזאורים, ממלכת קסמים, וחיות וטבע. לחץ על התמונה שאתה אוהב.', 'באיזה עולם תרצי לשחק? יש ארבעה עולמות: חלל ורובוטים, דינוזאורים, ממלכת קסמים, וחיות וטבע. לחצי על התמונה שאת אוהבת.'))}</h1></header>
     <div class="themes">${keys.map(k => `<button class="theme t-${k}" data-t="${k}">${Buddies.svg(k, counts[k])}<b>${THEMES[k].name}</b>${buddyBar(counts[k])}</button>`).join('')}</div>`);
   on('#back', 'click', sheetList);
   on('.theme', 'click', e => { setTheme(e.currentTarget.dataset.t); stageMap(); });
