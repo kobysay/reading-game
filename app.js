@@ -118,17 +118,31 @@ const Speech = (() => {
     voice = vs.find(v => /^he|^iw/i.test(v.lang)) || null;
   }
   if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+  let current = null; // keep a reference: Chrome drops utterances that are garbage-collected
   function say(text) {
     return new Promise(res => {
-      if (!('speechSynthesis' in window)) return res();
-      speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = 'he-IL'; if (voice) u.voice = voice; u.rate = 0.95;
-      u.onend = res; u.onerror = res;
-      speechSynthesis.speak(u);
-      setTimeout(res, 1500 + text.length * 110);
+      if (!('speechSynthesis' in window) || !text) return res();
+      const ss = speechSynthesis;
+      if (!voice) pickVoice();
+      const go = () => {
+        const u = new SpeechSynthesisUtterance(text);
+        current = u;
+        u.lang = 'he-IL'; if (voice) u.voice = voice; u.rate = 0.95;
+        u.onend = () => res(); u.onerror = () => res();
+        try { ss.resume(); } catch (e) {}
+        ss.speak(u);
+      };
+      // Chrome on Android silently drops an utterance spoken right after cancel()
+      if (ss.speaking || ss.pending) { ss.cancel(); setTimeout(go, 150); } else go();
+      setTimeout(res, 1800 + text.length * 110);
     });
   }
+  const voiceInfo = () => {
+    if (!('speechSynthesis' in window)) return { ok: false, why: 'none' };
+    if (!voice) pickVoice();
+    const n = speechSynthesis.getVoices().length;
+    return voice ? { ok: true, name: voice.name } : { ok: false, why: n ? 'nohebrew' : 'novoices' };
+  };
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
   // Listen once. continuous: keep going until a pause of `quietMs` or stop().
   function listen({ continuous = false, quietMs = 2200, onInterim } = {}) {
@@ -158,7 +172,7 @@ const Speech = (() => {
     });
     return { done, stop: () => stopFn() };
   }
-  return { say, listen, canListen: !!Rec };
+  return { say, listen, voiceInfo, canListen: !!Rec };
 })();
 
 // ===================== Themes =====================
@@ -185,7 +199,16 @@ document.addEventListener('click', e => {
   e.stopPropagation(); e.preventDefault();
   const t = b.dataset.sayEl ? (document.getElementById(b.dataset.sayEl) || {}).textContent : b.dataset.say;
   if (t) Speech.say(t);
+  const v = Speech.voiceInfo();
+  if (!v.ok) toast(VOICE_HELP);
 }, true);
+const VOICE_HELP = 'לא נמצא במכשיר קול שמקריא עברית. באנדרואיד: הגדרות › מערכת › שפות וקלט › פלט של טקסט לדיבור › מנוע Google › התקנת נתוני קול › עברית. באייפד: הגדרות › נגישות › תוכן מוקרא › קולות › עברית.';
+function toast(text) {
+  let el = document.getElementById('toast');
+  if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el); }
+  el.textContent = text; el.classList.add('on');
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
+}
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -603,6 +626,11 @@ async function admin() {
   show(`
     <header class="top"><button class="back" id="back">יציאה</button><h1>כניסת הורים</h1></header>
     <section class="card">
+      <h2>הקראה בקול</h2>
+      <p id="voicestat"></p>
+      <button class="ghost" id="testvoice">בדיקת הקראה</button>
+    </section>
+    <section class="card">
       <h2>דפי קריאה</h2>
       <table class="list"><thead><tr><th>דף</th><th>הקלטות</th><th></th></tr></thead><tbody>
       ${ss.map(s => `<tr><td>${esc(s.title)}</td><td>${counts[s.id] || 0} / ${need(s)}</td>
@@ -626,6 +654,12 @@ async function admin() {
       </tbody></table></div>
       <p class="hint">באב-טיפוס הלוח מראה את מי ששיחק בטאבלט הזה. בגרסה לכיתה הוא יאסוף את כל הילדים.</p>
     </section>`);
+  const vs = () => {
+    const v = Speech.voiceInfo();
+    app.querySelector('#voicestat').textContent = v.ok ? `נמצא קול עברי: ${v.name}` : VOICE_HELP;
+  };
+  vs(); setTimeout(vs, 1500);
+  on('#testvoice', 'click', () => { Speech.say('שלום! אני מקריא את ההוראות בעברית.'); setTimeout(vs, 300); });
   on('#back', 'click', home);
   on('#new', 'click', () => editSheet(null));
   on('[data-edit]', 'click', e => editSheet(ss.find(s => s.id === e.currentTarget.dataset.edit)));
