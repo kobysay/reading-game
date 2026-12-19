@@ -56,6 +56,7 @@ textarea{font-family:'Noto Sans Hebrew',Rubik,sans-serif;line-height:1.8}
 .sheet b .say{width:44px;height:44px;min-height:44px}.sheet b .say svg{width:22px;height:22px}
 #toast{position:fixed;inset-inline:16px;bottom:16px;max-width:640px;margin:0 auto;background:#1d1b2f;color:#fff;padding:14px 18px;border-radius:16px;font-size:16px;transform:translateY(150%);transition:transform .3s;z-index:20}
 #toast.on{transform:none}
+#voicestat{white-space:pre-line;direction:rtl}
 /* players */
 .players{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:16px}
 .player{background:var(--card);padding:18px 10px;display:flex;flex-direction:column;align-items:center;gap:6px;box-shadow:0 3px 0 var(--soft)}
@@ -142,7 +143,7 @@ td small{display:block;opacity:.7;font-size:13px}
 </head>
 <body>
 <main id="app"><p class="big">טוען...</p></main>
-<script src="audio.js"></script>
-<script src="app.js"></script>
+<script src="audio.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

@@ -111,7 +111,7 @@ function syllables(word) {
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ===================== Speech: reading aloud and listening =====================
-const Speech = (() => {
+const Speech = window.Speech = (() => {
   let voice = null;
   function pickVoice() {
     const vs = speechSynthesis.getVoices();
@@ -128,7 +128,12 @@ const Speech = (() => {
         const u = new SpeechSynthesisUtterance(text);
         current = u;
         u.lang = 'he-IL'; if (voice) u.voice = voice; u.rate = 0.95;
-        u.onend = () => res(); u.onerror = () => res();
+        Speech.log = Speech.log || [];
+        const t0 = Date.now(), lg = { text: text.slice(0, 30), events: [] };
+        Speech.log.unshift(lg); Speech.log.length = Math.min(Speech.log.length, 5);
+        u.onstart = () => lg.events.push('start ' + (Date.now() - t0) + 'ms');
+        u.onend = () => { lg.events.push('end'); res(); };
+        u.onerror = e => { lg.events.push('error: ' + e.error); if (e.error !== 'interrupted' && e.error !== 'canceled') toast('ההקראה נכשלה (' + e.error + '). פתחו כניסת הורים › בדיקת הקראה.'); res(); };
         try { ss.resume(); } catch (e) {}
         ss.speak(u);
       };
@@ -209,6 +214,8 @@ function toast(text) {
   el.textContent = text; el.classList.add('on');
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
+
+const VERSION = '4';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -659,7 +666,22 @@ async function admin() {
     app.querySelector('#voicestat').textContent = v.ok ? `נמצא קול עברי: ${v.name}` : VOICE_HELP;
   };
   vs(); setTimeout(vs, 1500);
-  on('#testvoice', 'click', () => { Speech.say('שלום! אני מקריא את ההוראות בעברית.'); setTimeout(vs, 300); });
+  on('#testvoice', 'click', () => {
+    Speech.say('שלום! אני מקריא את ההוראות בעברית.');
+    const report = () => {
+      const all = 'speechSynthesis' in window ? speechSynthesis.getVoices() : [];
+      const he = all.filter(v => /^(he|iw)/i.test(v.lang));
+      const v = Speech.voiceInfo();
+      app.querySelector('#voicestat').textContent = [
+        `גרסה: ${VERSION}`,
+        `קולות במכשיר: ${all.length}`,
+        `קולות עבריים: ${he.map(x => x.name + ' (' + x.lang + (x.localService ? ', מקומי' : ', ברשת') + ')').join(', ') || 'אין'}`,
+        `קול שנבחר: ${v.ok ? v.name : 'אין'}`,
+        `אירועים: ${(Speech.log && Speech.log[0] ? Speech.log[0].events.join(' › ') : '') || 'לא התקבל שום אירוע'}`
+      ].join('\n');
+    };
+    setTimeout(report, 4000); report();
+  });
   on('#back', 'click', home);
   on('#new', 'click', () => editSheet(null));
   on('[data-edit]', 'click', e => editSheet(ss.find(s => s.id === e.currentTarget.dataset.edit)));
