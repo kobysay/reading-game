@@ -1,0 +1,720 @@
+'use strict';
+{
+// ===================== Storage (IndexedDB) =====================
+const DB = (() => {
+  let dbp;
+  function open() {
+    if (dbp) return dbp;
+    dbp = new Promise((res, rej) => {
+      const r = indexedDB.open('reading-game', 1);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        ['kv', 'sheets', 'audio', 'players', 'scores'].forEach(s => d.createObjectStore(s));
+      };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    return dbp;
+  }
+  async function tx(store, mode, fn) {
+    const d = await open();
+    return new Promise((res, rej) => {
+      const t = d.transaction(store, mode);
+      const s = t.objectStore(store);
+      const out = fn(s);
+      t.oncomplete = () => res(out && 'result' in out ? out.result : out);
+      t.onerror = () => rej(t.error);
+    });
+  }
+  return {
+    get: (s, k) => tx(s, 'readonly', st => st.get(k)),
+    put: (s, k, v) => tx(s, 'readwrite', st => { st.put(v, k); }),
+    del: (s, k) => tx(s, 'readwrite', st => { st.delete(k); }),
+    all: async s => {
+      const d = await open();
+      return new Promise((res, rej) => {
+        const t = d.transaction(s, 'readonly'), st = t.objectStore(s), out = [];
+        const c = st.openCursor();
+        c.onsuccess = () => { const cur = c.result; if (cur) { out.push({ key: cur.key, value: cur.value }); cur.continue(); } else res(out); };
+        c.onerror = () => rej(c.error);
+      });
+    }
+  };
+})();
+
+// ===================== The first sheet (from the school's weekly page) =====================
+const FIRST_SHEET = {
+  id: 'w1',
+  title: 'דף קריאה שבועי 1',
+  sounds: ['בַ', 'לְ', 'קִי', 'שְׁ', 'מִי', 'בִּי', 'פָּ', 'ת', 'ף', 'חִ', 'נַ', 'אֱ', 'רִי', 'ו', 'יְ', 'ח', 'פִּי', 'ה', 'רְ', 'שׁ'],
+  words: ['אַרְנָב', 'חֶבֶל', 'קִיר', 'פִּיל', 'שִׁיר', 'חָלִיל', 'תַּנִּין', 'שִׁמְשִׁיָּה', 'מִשְׁפָּחָה', 'תַּלְמִיד', 'רְשִׁימָה', 'נַקְנִיק'],
+  story: [
+    'אִמָּא קָנְתָה דְּבָרִים לְשַׁבָּת.',
+    'תָּמָר שָׁאֲלָה אֶת אִמָּא: מָה קָנִית?',
+    'אִמָּא אָמְרָה: רָשַׁמְתִּי רְשִׁימָה.',
+    'דְּבַשׁ, חָלָב, נַקְנִיק, יַיִן וְלַחְמָנִיָּה.',
+    'בָּר שָׁאַל: אִמָּא, לֹא קָנִיתָ מַמְתַּקִּים?',
+    'אִמָּא אָמְרָה: לֹא, מַמְתַּקִּים לֹא בְּרִיאִים!'
+  ],
+  created: Date.now()
+};
+
+// ===================== Hebrew text helpers =====================
+const NIQQUD = /[\u0591-\u05C7]/g;
+const FINALS = { 'ך': 'כ', 'ם': 'מ', 'ן': 'נ', 'ף': 'פ', 'ץ': 'צ' };
+const LOOSE = { 'ק': 'כ', 'ט': 'ת', 'ס': 'ש', 'ע': 'א', 'ח': 'כ' };
+const bare = s => s.replace(NIQQUD, '').replace(/[^\u05D0-\u05EA\s]/g, ' ').replace(/\s+/g, ' ').trim();
+const loose = s => bare(s).replace(/[ךםןףץ]/g, c => FINALS[c]).replace(/[קטסעח]/g, c => LOOSE[c]);
+function lev(a, b) {
+  const m = a.length, n = b.length; let p = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const c = [i];
+    for (let j = 1; j <= n; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    p = c;
+  }
+  return p[n];
+}
+function wordMatch(heard, want) {
+  const h = loose(heard), w = loose(want);
+  if (!h || !w) return false;
+  if (h === w) return true;
+  return w.length >= 4 && lev(h, w) <= 1;
+}
+// Split a pointed word into letter clusters, then into syllables for the help view.
+function clusters(word) {
+  const out = [];
+  for (const ch of word) {
+    if (/[\u0591-\u05C7]/.test(ch) && out.length) out[out.length - 1] += ch;
+    else if (/[\u05D0-\u05EA]/.test(ch)) out.push(ch);
+  }
+  return out;
+}
+const VOWELS = /[\u05B1-\u05B9\u05BB\u05C7]/; // not shva (05B0), not dagesh
+function syllables(word) {
+  const cl = clusters(word);
+  const parts = [];
+  let carry = '';
+  cl.forEach((c, i) => {
+    const prev = parts[parts.length - 1];
+    if (prev && ((c[0] === 'ו' && /[\u05BC\u05B9]/.test(c) && !VOWELS.test(prev.slice(-4)) && !carry)
+      || (c === 'י' && /[\u05B4\u05B5\u05B6]/.test(prev.slice(-3))))) { parts[parts.length - 1] += c; return; }
+    const hasV = VOWELS.test(c);
+    const shvaNa = c.includes('\u05B0') && (i === 0 || (prev && prev.slice(-3).includes('\u05B0') && !carry));
+    if (shvaNa) { carry += c; return; }
+    if (hasV) { parts.push(carry + c); carry = ''; }
+    else if (prev) { parts[parts.length - 1] += carry + c; carry = ''; }
+    else carry += c;
+  });
+  if (carry) { if (parts.length) parts[parts.length - 1] += carry; else parts.push(carry); }
+  return parts;
+}
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ===================== Speech: reading aloud and listening =====================
+const Speech = (() => {
+  let voice = null;
+  function pickVoice() {
+    const vs = speechSynthesis.getVoices();
+    voice = vs.find(v => /^he|^iw/i.test(v.lang)) || null;
+  }
+  if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+  function say(text) {
+    return new Promise(res => {
+      if (!('speechSynthesis' in window)) return res();
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'he-IL'; if (voice) u.voice = voice; u.rate = 0.95;
+      u.onend = res; u.onerror = res;
+      speechSynthesis.speak(u);
+      setTimeout(res, 1500 + text.length * 110);
+    });
+  }
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  // Listen once. continuous: keep going until a pause of `quietMs` or stop().
+  function listen({ continuous = false, quietMs = 2200, onInterim } = {}) {
+    let r, stopFn = () => {};
+    const done = new Promise((resolve, reject) => {
+      if (!Rec) return reject(new Error('unsupported'));
+      r = new Rec();
+      r.lang = 'he-IL'; r.interimResults = true; r.maxAlternatives = 5; r.continuous = continuous;
+      const finals = []; let interim = ''; let alts = []; let timer;
+      const bump = () => { clearTimeout(timer); if (continuous) timer = setTimeout(() => r.stop(), quietMs); };
+      r.onresult = e => {
+        interim = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const res = e.results[i];
+          if (res.isFinal) {
+            finals.push(res[0].transcript);
+            alts = alts.concat(Array.from(res).map(a => a.transcript));
+          } else interim += res[0].transcript;
+        }
+        if (onInterim) onInterim((finals.join(' ') + ' ' + interim).trim());
+        bump();
+      };
+      r.onerror = e => { if (e.error !== 'no-speech' && e.error !== 'aborted') reject(new Error(e.error)); };
+      r.onend = () => { clearTimeout(timer); resolve({ text: (finals.join(' ') + ' ' + interim).trim(), alts }); };
+      stopFn = () => { try { r.stop(); } catch (e) {} };
+      r.start(); bump();
+    });
+    return { done, stop: () => stopFn() };
+  }
+  return { say, listen, canListen: !!Rec };
+})();
+
+// ===================== Themes =====================
+const THEMES = {
+  space: { name: 'חלל ורובוטים', group: 'בנים', buddy: 'רובי', svg: robot },
+  dino: { name: 'דינוזאורים', group: 'בנים', buddy: 'דינו', svg: dino },
+  magic: { name: 'ממלכת קסמים', group: 'בנות', buddy: 'פיה', svg: fairy },
+  nature: { name: 'חיות וטבע', group: 'בנות', buddy: 'מיצי', svg: kitten }
+};
+function robot() { return `<svg viewBox="0 0 120 120" class="buddy"><rect x="58" y="6" width="4" height="16" fill="#c7d2e8"/><circle cx="60" cy="6" r="6" fill="var(--accent)"/><rect x="24" y="22" width="72" height="54" rx="16" fill="#dfe6f3"/><rect x="34" y="34" width="52" height="28" rx="10" fill="#1b2a52"/><circle cx="49" cy="48" r="7" fill="#6ee7ff"/><circle cx="71" cy="48" r="7" fill="#6ee7ff"/><rect x="32" y="80" width="56" height="34" rx="10" fill="#c7d2e8"/><circle cx="60" cy="97" r="8" fill="var(--accent)"/><rect x="12" y="84" width="16" height="8" rx="4" fill="#c7d2e8"/><rect x="92" y="84" width="16" height="8" rx="4" fill="#c7d2e8"/></svg>`; }
+function dino() { return `<svg viewBox="0 0 120 120" class="buddy"><path d="M20 100 Q14 70 40 66 L44 40 Q46 18 70 18 Q96 18 96 42 Q96 58 78 60 L70 62 L74 100 Z" fill="#7cc576"/><path d="M48 30 l-6 -10 l10 4 z M58 22 l-2 -12 l9 8 z M70 18 l2 -12 l6 10 z" fill="var(--accent)"/><circle cx="80" cy="36" r="6" fill="#fff"/><circle cx="82" cy="37" r="3" fill="#1d2b1d"/><path d="M76 50 q8 4 14 -2" stroke="#1d2b1d" stroke-width="3" fill="none" stroke-linecap="round"/><ellipse cx="52" cy="84" rx="14" ry="12" fill="#b9e3a6"/><rect x="28" y="96" width="14" height="14" rx="5" fill="#5aa255"/><rect x="58" y="96" width="14" height="14" rx="5" fill="#5aa255"/></svg>`; }
+function fairy() { return `<svg viewBox="0 0 120 120" class="buddy"><ellipse cx="34" cy="60" rx="22" ry="30" fill="#e9d5ff" opacity=".9"/><ellipse cx="86" cy="60" rx="22" ry="30" fill="#e9d5ff" opacity=".9"/><path d="M60 54 L40 108 L80 108 Z" fill="var(--accent)"/><circle cx="60" cy="38" r="18" fill="#ffe0c7"/><path d="M42 36 Q44 14 60 16 Q78 14 78 36 Q70 26 60 28 Q50 26 42 36" fill="#8b4a2b"/><circle cx="54" cy="40" r="2.6" fill="#3a2230"/><circle cx="66" cy="40" r="2.6" fill="#3a2230"/><path d="M55 47 q5 4 10 0" stroke="#3a2230" stroke-width="2.4" fill="none" stroke-linecap="round"/><path d="M48 18 l4 -10 l8 7 l8 -7 l4 10 z" fill="#ffd34d"/><line x1="84" y1="70" x2="104" y2="44" stroke="#ffd34d" stroke-width="3"/><path d="M104 36 l3 7 l7 1 l-5 5 l1 7 l-6 -3 l-6 3 l1 -7 l-5 -5 l7 -1 z" fill="#ffd34d"/></svg>`; }
+function kitten() { return `<svg viewBox="0 0 120 120" class="buddy"><path d="M28 40 L34 12 L52 30 Z M92 40 L86 12 L68 30 Z" fill="#f2a65a"/><circle cx="60" cy="52" r="32" fill="#f2a65a"/><ellipse cx="60" cy="98" rx="28" ry="20" fill="#f2a65a"/><circle cx="48" cy="48" r="5" fill="#2b2118"/><circle cx="72" cy="48" r="5" fill="#2b2118"/><path d="M56 60 h8 l-4 5 z" fill="#d9577a"/><path d="M52 68 q8 6 16 0" stroke="#2b2118" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M26 58 h16 M26 64 h16 M78 58 h16 M78 64 h16" stroke="#7a4a20" stroke-width="2"/><circle cx="100" cy="100" r="8" fill="var(--accent)"/><circle cx="96" cy="96" r="3" fill="#fff" opacity=".7"/></svg>`; }
+const MIC = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+const SPK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+const GEM = `<svg viewBox="0 0 24 24" class="gem" aria-hidden="true"><path d="M6 3h12l4 6-10 12L2 9z" fill="#5ad1ff"/><path d="M6 3l4 6h4l4-6M2 9h20M10 9l2 12 2-12" stroke="#1b6e9c" stroke-width="1" fill="none"/><path d="M6 3l4 6L2 9z" fill="#9fe6ff"/></svg>`;
+
+// ===================== App state =====================
+const S = { player: null, sheet: null, theme: 'space', stage: null };
+const app = document.getElementById('app');
+const g = (m, f) => (S.player && S.player.gender === 'f' ? f : m);
+const STAGES = [
+  { id: 'sounds', name: 'צלילים', field: 'sounds' },
+  { id: 'words', name: 'מילים', field: 'words' },
+  { id: 'story', name: 'סיפור', field: 'story' }
+];
+const audioKey = (sheetId, field, i) => `${sheetId}|${field}|${i}`;
+
+function setTheme(t) { S.theme = t; document.documentElement.dataset.world = t; }
+function show(html) { app.innerHTML = html; window.scrollTo(0, 0); }
+function on(sel, ev, fn) { app.querySelectorAll(sel).forEach(el => el.addEventListener(ev, fn)); }
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+async function sheets() { return (await DB.all('sheets')).map(r => r.value).sort((a, b) => a.created - b.created); }
+async function players() { return (await DB.all('players')).map(r => r.value).sort((a, b) => a.created - b.created); }
+async function score(pid, sid) { return (await DB.get('scores', pid + '|' + sid)) || { stages: {} }; }
+const sheetTotal = sc => STAGES.reduce((a, s) => a + ((sc.stages[s.id] || {}).best || 0), 0);
+
+// ===================== Home: who is playing =====================
+async function home() {
+  setTheme('home');
+  const ps = await players();
+  const totals = {};
+  for (const r of await DB.all('scores')) {
+    const pid = r.key.split('|')[0];
+    totals[pid] = (totals[pid] || 0) + sheetTotal(r.value);
+  }
+  show(`
+    <header class="top"><h1>קוראים עם יהלומים</h1><button class="link" id="admin">כניסת הורים</button></header>
+    <section class="who">
+      <h2>מי משחק היום?</h2>
+      <div class="players">
+        ${ps.map(p => `<button class="player" data-id="${esc(p.id)}"><span class="avatar">${esc(p.name.slice(0, 1))}</span><b>${esc(p.name)}</b><small>${GEM}${totals[p.id] || 0}</small></button>`).join('')}
+        <button class="player add" id="newp"><span class="avatar">+</span><b>שחקן חדש</b></button>
+      </div>
+    </section>`);
+  on('.player[data-id]', 'click', async e => {
+    S.player = ps.find(p => p.id === e.currentTarget.dataset.id);
+    sheetList();
+  });
+  on('#newp', 'click', newPlayer);
+  on('#admin', 'click', adminGate);
+  if (!ps.length) Speech.say('שלום! לחצו על שחקן חדש כדי להתחיל');
+}
+
+function newPlayer() {
+  show(`
+    <header class="top"><button class="back" id="back">חזרה</button><h1>שחקן חדש</h1></header>
+    <section class="card form">
+      <p class="big">מה השם שלך?</p>
+      <div class="row"><input id="pname" autocomplete="off" placeholder="השם שלי" maxlength="20">
+      ${Speech.canListen ? `<button class="mic small" id="saymic" aria-label="אמור את שמך">${MIC}</button>` : ''}</div>
+      <p class="hint" id="namehint">${Speech.canListen ? 'אפשר ללחוץ על המיקרופון ולהגיד את השם' : ''}</p>
+      <p class="big">אני</p>
+      <div class="row gender"><button class="choice" data-g="m">בן</button><button class="choice" data-g="f">בת</button></div>
+      <button class="go" id="save" disabled>יאללה, מתחילים</button>
+    </section>`);
+  let gender = null;
+  const name = app.querySelector('#pname'), save = app.querySelector('#save');
+  const check = () => { save.disabled = !(name.value.trim() && gender); };
+  name.addEventListener('input', check);
+  on('.choice', 'click', e => {
+    gender = e.currentTarget.dataset.g;
+    app.querySelectorAll('.choice').forEach(b => b.classList.toggle('on', b === e.currentTarget));
+    check();
+  });
+  on('#saymic', 'click', async e => {
+    const btn = e.currentTarget; btn.classList.add('live');
+    app.querySelector('#namehint').textContent = 'מקשיב...';
+    try {
+      const r = await Speech.listen().done;
+      if (r.text) { name.value = bare(r.text).split(' ').slice(0, 2).join(' '); check(); }
+      app.querySelector('#namehint').textContent = r.text ? 'אם השם לא נכון, אפשר לתקן אותו' : 'לא שמעתי, נסו שוב';
+    } catch (err) { app.querySelector('#namehint').textContent = 'המיקרופון לא זמין, אפשר להקליד'; }
+    btn.classList.remove('live');
+  });
+  on('#back', 'click', home);
+  on('#save', 'click', async () => {
+    const p = { id: uid(), name: name.value.trim(), gender, created: Date.now() };
+    await DB.put('players', p.id, p);
+    S.player = p; sheetList();
+  });
+  Speech.say('מה השם שלך? אפשר ללחוץ על המיקרופון ולהגיד אותו');
+}
+
+// ===================== Sheets for a player =====================
+async function sheetList() {
+  setTheme('home');
+  const ss = await sheets();
+  const scs = await Promise.all(ss.map(s => score(S.player.id, s.id)));
+  const total = scs.reduce((a, s) => a + sheetTotal(s), 0);
+  show(`
+    <header class="top"><button class="back" id="back">חזרה</button><h1>שלום ${esc(S.player.name)}</h1><span class="gems">${GEM}<b>${total}</b></span></header>
+    <section><h2>${g('בחר', 'בחרי')} דף קריאה</h2>
+      <div class="sheets">${ss.map((s, i) => {
+        const t = sheetTotal(scs[i]);
+        return `<button class="sheet" data-id="${esc(s.id)}"><span class="num">${i + 1}</span><b>${esc(s.title)}</b>
+          <span class="stars">${STAGES.map(st => `<i class="${(scs[i].stages[st.id] || {}).best ? 'done' : ''}"></i>`).join('')}</span>
+          <small>${GEM}${t} מתוך 300</small></button>`;
+      }).join('') || '<p class="hint">עוד אין דפים. ההורה צריך להוסיף דף בכניסת הורים.</p>'}</div>
+    </section>`);
+  on('#back', 'click', home);
+  on('.sheet', 'click', e => { S.sheet = ss.find(s => s.id === e.currentTarget.dataset.id); pickTheme(); });
+  Speech.say(g('בחר דף קריאה', 'בחרי דף קריאה'));
+}
+
+function pickTheme() {
+  setTheme('home');
+  const keys = Object.keys(THEMES);
+  show(`
+    <header class="top"><button class="back" id="back">חזרה</button><h1>${g('בחר', 'בחרי')} עולם</h1></header>
+    <div class="themes">${keys.map(k => `<button class="theme t-${k}" data-t="${k}">${THEMES[k].svg()}<b>${THEMES[k].name}</b><small>${THEMES[k].group}</small></button>`).join('')}</div>`);
+  on('#back', 'click', sheetList);
+  on('.theme', 'click', e => { setTheme(e.currentTarget.dataset.t); stageMap(); });
+  Speech.say(g('באיזה עולם תרצה לשחק היום?', 'באיזה עולם תרצי לשחק היום?'));
+}
+
+async function stageMap() {
+  const sc = await score(S.player.id, S.sheet.id);
+  const th = THEMES[S.theme];
+  show(`
+    <header class="top"><button class="back" id="back">חזרה</button><h1>${esc(S.sheet.title)}</h1><span class="gems">${GEM}<b>${sheetTotal(sc)}</b></span></header>
+    <section class="map">
+      <div class="guide">${th.svg()}<p class="bubble">${g('בחר שלב. בכל שלב אפשר לזכות עד 100 יהלומים!', 'בחרי שלב. בכל שלב אפשר לזכות עד 100 יהלומים!')}</p></div>
+      <div class="path">${STAGES.map((st, i) => {
+        const b = (sc.stages[st.id] || {}).best;
+        return `<button class="stage" data-i="${i}"><span class="step">${i + 1}</span><b>${st.name}</b><small>${b != null ? GEM + b : 'עוד לא שיחקת'}</small></button>`;
+      }).join('')}</div>
+    </section>`);
+  on('#back', 'click', pickTheme);
+  on('.stage', 'click', e => play(STAGES[+e.currentTarget.dataset.i]));
+  Speech.say(g('בחר שלב', 'בחרי שלב'));
+}
+
+// ===================== Playing a stage =====================
+async function loadRefs(field) {
+  const items = S.sheet[field];
+  const refs = [];
+  for (let i = 0; i < items.length; i++) {
+    const a = await DB.get('audio', audioKey(S.sheet.id, field, i));
+    refs.push(a ? a.pcm : null);
+  }
+  return refs;
+}
+
+async function play(stage) {
+  S.stage = stage;
+  const items = S.sheet[stage.field];
+  const refs = await loadRefs(stage.field);
+  const missing = refs.filter(r => !r).length;
+  // The sound stage can only be checked against the parent's recordings.
+  if (stage.id === 'sounds' && missing) {
+    show(`<header class="top"><button class="back" id="back">חזרה</button><h1>${stage.name}</h1></header>
+      <section class="card"><p class="big">הצלילים של הדף הזה עוד לא הוקלטו.</p><p>ההורה צריך להיכנס לכניסת הורים ולהקליט אותם.</p></section>`);
+    on('#back', 'click', stageMap); return;
+  }
+  if (stage.id !== 'sounds' && !Speech.canListen && missing) {
+    show(`<header class="top"><button class="back" id="back">חזרה</button><h1>${stage.name}</h1></header>
+      <section class="card"><p class="big">הדפדפן הזה לא יודע לזהות דיבור.</p><p>אפשר לשחק ב-Chrome, או להקליט את המילים בכניסת הורים.</p></section>`);
+    on('#back', 'click', stageMap); return;
+  }
+  // Prepare features of the sounds for comparison.
+  let feats = null;
+  if (refs.every(Boolean) && (stage.id === 'sounds' || !Speech.canListen)) {
+    feats = refs.map(p => Audio16.mfcc(Audio16.trim(p) || p, 1));
+  }
+  const results = new Array(items.length).fill(null); // 1, 0.5 or 0
+  let idx = 0, tries = 0;
+
+  const intro = {
+    sounds: g('קרא את הצליל. לחץ על המיקרופון ואמור אותו בקול.', 'קראי את הצליל. לחצי על המיקרופון ואמרי אותו בקול.'),
+    words: g('קרא את המילה. לחץ על המיקרופון ואמור אותה בקול.', 'קראי את המילה. לחצי על המיקרופון ואמרי אותה בקול.'),
+    story: g('קרא את המשפט בקול, מילה אחרי מילה.', 'קראי את המשפט בקול, מילה אחרי מילה.')
+  }[stage.id];
+
+  function frame(inner) {
+    const th = THEMES[S.theme];
+    const pct = Math.round(idx / items.length * 100);
+    show(`
+      <header class="top"><button class="back" id="back">יציאה</button><h1>${stage.name}</h1><span class="count">${idx + 1} מתוך ${items.length}</span></header>
+      <div class="progress"><i style="width:${pct}%"></i></div>
+      <section class="stagebox">
+        <div class="guide small">${th.svg()}<p class="bubble" id="bubble"></p></div>
+        ${inner}
+        <div class="controls">
+          <button class="tool" id="hear" aria-label="שמע">${SPK}<span>${g('שמע', 'שמעי')}</span></button>
+          <button class="mic" id="mic" aria-label="מיקרופון">${MIC}</button>
+          <button class="tool" id="again" aria-label="הוראות"><b class="q">?</b><span>הוראות</span></button>
+        </div>
+        <div class="meter"><i id="lvl"></i></div>
+      </section>`);
+    on('#back', 'click', () => { Audio16.releaseMic(); stageMap(); });
+    on('#again', 'click', () => Speech.say(intro));
+    on('#hear', 'click', hearModel);
+  }
+  const bubble = t => { const b = app.querySelector('#bubble'); if (b) b.textContent = t; };
+  async function hearModel() {
+    if (refs[idx]) await Audio16.play(refs[idx]);
+    else await Speech.say(bare(items[idx]));
+  }
+
+  function render() {
+    const it = items[idx];
+    if (stage.id === 'sounds') frame(`<div class="target sound">${esc(it)}</div>`);
+    else if (stage.id === 'words') {
+      frame(`<div class="target word">${esc(it)}</div>
+        <button class="split" id="split">${g('חלק', 'חלקי')} להברות</button><div class="syl" id="syl" hidden>${syllables(it).map(s => `<span>${esc(s)}</span>`).join('')}</div>`);
+      on('#split', 'click', () => { app.querySelector('#syl').hidden = false; });
+    } else {
+      const ws = it.split(/\s+/);
+      frame(`<div class="target story">${ws.map((w, i) => `<span data-w="${i}">${esc(w)}</span>`).join(' ')}</div>`);
+    }
+    bubble(intro);
+    app.querySelector('#mic').onclick = attempt;
+    if (idx === 0 && tries === 0) Speech.say(intro);
+  }
+
+  let busy = false;
+  async function attempt() {
+    if (busy) return; busy = true;
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    const mic = app.querySelector('#mic'); mic.classList.add('live');
+    const lvl = app.querySelector('#lvl');
+    let verdict;
+    try {
+      if (stage.id === 'story') verdict = await checkSentence();
+      else if (feats) {
+        bubble(g('אני מקשיב...', 'אני מקשיבה...'));
+        const rec = Audio16.record({ onLevel: v => { if (lvl) lvl.style.width = (v * 100) + '%'; } });
+        mic.onclick = () => rec.stop();
+        const pcm = await rec.done;
+        mic.onclick = attempt;
+        const refsF = feats.map((f, i) => ({ feat: f, same: bare(items[i]) === bare(items[idx]) && items[i] === items[idx] }));
+        const j = Audio16.judge(pcm, refsF);
+        verdict = j.heard ? (j.ok ? 1 : 0) : null;
+      } else {
+        bubble(g('אני מקשיב...', 'אני מקשיבה...'));
+        const l = Speech.listen();
+        mic.onclick = () => l.stop();
+        const r = await l.done;
+        mic.onclick = attempt;
+        const heard = [r.text].concat(r.alts).filter(Boolean);
+        if (!heard.length) verdict = null;
+        else verdict = heard.some(h => wordMatch(h, items[idx]) || bare(h).split(' ').some(x => wordMatch(x, items[idx]))) ? 1 : 0;
+      }
+    } catch (err) {
+      bubble(err.message === 'not-allowed' || err.name === 'NotAllowedError' ? 'צריך לאשר גישה למיקרופון' : 'המיקרופון לא עבד, נסו שוב');
+      mic.onclick = attempt;
+      mic.classList.remove('live'); busy = false; return;
+    }
+    mic.classList.remove('live'); if (lvl) lvl.style.width = '0';
+    busy = false;
+    if (verdict === null) { bubble(g('לא שמעתי. נסה שוב, קצת יותר חזק.', 'לא שמעתי. נסי שוב, קצת יותר חזק.')); Speech.say(g('לא שמעתי. נסה שוב', 'לא שמעתי. נסי שוב')); return; }
+    if (stage.id === 'story') return; // the sentence check moves on by itself
+    await settle(verdict);
+  }
+
+  async function settle(ok) {
+    if (ok) {
+      results[idx] = tries === 0 ? 1 : 0.5;
+      celebrate();
+      bubble(['כל הכבוד!', 'מצוין!', 'יפה מאוד!', 'נהדר!'][Math.floor(Math.random() * 4)]);
+      await Speech.say('כל הכבוד');
+      next();
+    } else if (tries === 0) {
+      tries = 1;
+      bubble(g('כמעט! נסה שוב.', 'כמעט! נסי שוב.'));
+      await Speech.say(g('כמעט. נסה שוב', 'כמעט. נסי שוב'));
+    } else {
+      results[idx] = 0;
+      bubble(g('בוא נשמע יחד, ואז תגיד אחריי.', 'בואי נשמע יחד, ואז תגידי אחריי.'));
+      await Speech.say(g('בוא נשמע יחד', 'בואי נשמע יחד'));
+      await hearModel();
+      bubble(g('עכשיו אתה. לחץ על המיקרופון.', 'עכשיו את. לחצי על המיקרופון.'));
+      tries = 2;
+      // a repeat after the model earns nothing but lets the child finish the item
+      app.querySelector('#mic').onclick = async () => {
+        if (busy) return; busy = true;
+        app.querySelector('#mic').classList.add('live');
+        try {
+          if (feats) await Audio16.record({}).done; else await Speech.listen().done;
+        } catch (e) {}
+        busy = false;
+        bubble('יופי!'); await Speech.say('יופי'); next();
+      };
+    }
+  }
+
+  // Story: mark words as they are heard. Words read on the first go earn full value,
+  // words read on a second go earn half.
+  const storyWords = [];
+  async function checkSentence() {
+    const ws = items[idx].split(/\s+/);
+    const marks = ws.map((_, i) => (storyWords[idx] || [])[i] || null);
+    const pass = tries === 0 ? 1 : 0.5;
+    bubble(g('אני מקשיב... כשתסיים, לחץ שוב על המיקרופון.', 'אני מקשיבה... כשתסיימי, לחצי שוב על המיקרופון.'));
+    const paint = heardText => {
+      const hw = bare(heardText).split(' ').filter(Boolean);
+      let from = 0;
+      ws.forEach((w, i) => {
+        if (!bare(w)) { marks[i] = marks[i] || 1; return; }
+        if (marks[i]) return;
+        for (let k = from; k < Math.min(hw.length, from + 4); k++) {
+          if (wordMatch(hw[k], w)) { marks[i] = pass; from = k + 1; break; }
+        }
+      });
+      ws.forEach((_, i) => { const el = app.querySelector(`[data-w="${i}"]`); if (el) el.className = marks[i] ? 'ok' : ''; });
+    };
+    const l = Speech.listen({ continuous: true, onInterim: paint });
+    app.querySelector('#mic').onclick = () => l.stop();
+    const r = await l.done;
+    app.querySelector('#mic').onclick = attempt;
+    if (!r.text) return null;
+    paint(r.text); r.alts.forEach(paint);
+    storyWords[idx] = marks;
+    const missed = marks.filter(m => !m).length;
+    if (!missed || tries > 0) {
+      ws.forEach((_, i) => { const el = app.querySelector(`[data-w="${i}"]`); if (el && !marks[i]) el.className = 'miss'; });
+      results[idx] = marks.reduce((a, m) => a + (m || 0), 0) / ws.length;
+      if (!missed) { celebrate(); bubble('כל הכבוד!'); await Speech.say('כל הכבוד'); }
+      else { bubble(g('בוא נשמע את המשפט.', 'בואי נשמע את המשפט.')); await hearModel(); }
+      setTimeout(next, 900);
+    } else {
+      tries = 1;
+      ws.forEach((_, i) => { const el = app.querySelector(`[data-w="${i}"]`); if (el && !marks[i]) el.className = 'miss'; });
+      bubble(g('יפה! נסה שוב את המילים האדומות.', 'יפה! נסי שוב את המילים האדומות.'));
+      await Speech.say(g('יפה. נסה שוב את המילים האדומות', 'יפה. נסי שוב את המילים האדומות'));
+    }
+    return 1;
+  }
+
+  function next() {
+    idx++; tries = 0;
+    if (idx >= items.length) return finish();
+    render();
+  }
+
+  async function finish() {
+    Audio16.releaseMic();
+    const gems = Math.round(results.reduce((a, r) => a + (r || 0), 0) / items.length * 100);
+    const key = S.player.id + '|' + S.sheet.id;
+    const sc = await score(S.player.id, S.sheet.id);
+    const prev = sc.stages[stage.id] || { best: 0, plays: 0 };
+    sc.stages[stage.id] = { best: Math.max(prev.best || 0, gems), last: gems, plays: (prev.plays || 0) + 1, at: Date.now() };
+    sc.theme = S.theme; sc.at = Date.now();
+    await DB.put('scores', key, sc);
+    const th = THEMES[S.theme];
+    show(`
+      <section class="result">
+        ${th.svg()}
+        <h1>${gems === 100 ? 'קריאה מושלמת!' : 'סיימת את השלב!'}</h1>
+        <p class="won">${GEM}<b id="count">0</b></p>
+        <p>${prev.best && prev.best > gems ? `השיא שלך בשלב הזה: ${prev.best}` : ''}</p>
+        <div class="row"><button class="go" id="map">לשלבים</button><button class="ghost" id="replay">לשחק שוב</button></div>
+      </section>`);
+    let c = 0; const el = app.querySelector('#count');
+    const tick = () => { c = Math.min(gems, c + Math.max(1, Math.round(gems / 30))); el.textContent = c; if (c < gems) requestAnimationFrame(tick); };
+    tick(); celebrate(true);
+    Speech.say(gems === 100 ? `קריאה מושלמת! זכית במאה יהלומים` : `${g('זכית', 'זכית')} ב ${gems} יהלומים`);
+    on('#map', 'click', stageMap);
+    on('#replay', 'click', () => play(stage));
+  }
+
+  render();
+}
+
+function celebrate(big) {
+  const n = big ? 24 : 8;
+  for (let i = 0; i < n; i++) {
+    const d = document.createElement('div');
+    d.className = 'spark'; d.innerHTML = GEM;
+    d.style.left = (10 + Math.random() * 80) + 'vw';
+    d.style.animationDelay = (Math.random() * 0.3) + 's';
+    document.body.appendChild(d);
+    setTimeout(() => d.remove(), 1600);
+  }
+}
+
+// ===================== Parents' area =====================
+async function adminGate() {
+  const pin = await DB.get('kv', 'pin');
+  show(`
+    <header class="top"><button class="back" id="back">חזרה</button><h1>כניסת הורים</h1></header>
+    <section class="card form">
+      <p>${pin ? 'הקלידו את הקוד' : 'בחרו קוד של 4 ספרות לכניסת הורים'}</p>
+      <input id="pin" inputmode="numeric" maxlength="4" autocomplete="off" type="password">
+      <p class="hint" id="err"></p>
+      <button class="go" id="ok">כניסה</button>
+    </section>`);
+  on('#back', 'click', home);
+  on('#ok', 'click', async () => {
+    const v = app.querySelector('#pin').value.trim();
+    if (!/^\d{4}$/.test(v)) { app.querySelector('#err').textContent = 'צריך 4 ספרות'; return; }
+    if (!pin) { await DB.put('kv', 'pin', v); admin(); }
+    else if (v === pin) admin();
+    else app.querySelector('#err').textContent = 'הקוד לא נכון';
+  });
+}
+
+async function admin() {
+  setTheme('home');
+  const ss = await sheets();
+  const ps = await players();
+  const counts = {};
+  for (const r of await DB.all('audio')) { const sid = r.key.split('|')[0]; counts[sid] = (counts[sid] || 0) + 1; }
+  const scores = {};
+  for (const r of await DB.all('scores')) scores[r.key] = r.value;
+  const need = s => s.sounds.length + s.words.length + s.story.length;
+  show(`
+    <header class="top"><button class="back" id="back">יציאה</button><h1>כניסת הורים</h1></header>
+    <section class="card">
+      <h2>דפי קריאה</h2>
+      <table class="list"><thead><tr><th>דף</th><th>הקלטות</th><th></th></tr></thead><tbody>
+      ${ss.map(s => `<tr><td>${esc(s.title)}</td><td>${counts[s.id] || 0} / ${need(s)}</td>
+        <td class="acts"><button data-rec="${esc(s.id)}">הקלטה</button><button data-edit="${esc(s.id)}" class="ghost">עריכה</button></td></tr>`).join('')}
+      </tbody></table>
+      <button class="go" id="new">דף חדש</button>
+    </section>
+    <section class="card">
+      <h2>לוח יהלומים</h2>
+      <div class="scroll"><table class="board"><thead><tr><th>ילד</th>${ss.map(s => `<th>${esc(s.title)}</th>`).join('')}<th>סך הכל</th></tr></thead><tbody>
+      ${ps.map(p => {
+        let tot = 0;
+        const cells = ss.map(s => {
+          const sc = scores[p.id + '|' + s.id];
+          if (!sc) return '<td class="dim">לא שיחק</td>';
+          const t = sheetTotal(sc); tot += t;
+          return `<td><b>${t}</b><small>${STAGES.map(st => `${st.name} ${(sc.stages[st.id] || {}).best ?? '-'}`).join(' · ')}</small></td>`;
+        }).join('');
+        return `<tr><td>${esc(p.name)}</td>${cells}<td><b>${tot}</b></td></tr>`;
+      }).join('') || `<tr><td colspan="${ss.length + 2}" class="dim">עוד אין שחקנים</td></tr>`}
+      </tbody></table></div>
+      <p class="hint">באב-טיפוס הלוח מראה את מי ששיחק בטאבלט הזה. בגרסה לכיתה הוא יאסוף את כל הילדים.</p>
+    </section>`);
+  on('#back', 'click', home);
+  on('#new', 'click', () => editSheet(null));
+  on('[data-edit]', 'click', e => editSheet(ss.find(s => s.id === e.currentTarget.dataset.edit)));
+  on('[data-rec]', 'click', e => recordSheet(ss.find(s => s.id === e.currentTarget.dataset.rec)));
+}
+
+function editSheet(sheet) {
+  const s = sheet || { id: 'w' + uid(), title: 'דף קריאה שבועי', sounds: [], words: [], story: [], created: Date.now() };
+  show(`
+    <header class="top"><button class="back" id="back">ביטול</button><h1>${sheet ? 'עריכת דף' : 'דף חדש'}</h1></header>
+    <section class="card form wide">
+      <label>שם הדף<input id="title" value="${esc(s.title)}"></label>
+      <label>צלילים (רווח בין צליל לצליל)<textarea id="sounds" rows="3">${esc(s.sounds.join(' '))}</textarea></label>
+      <label>מילים (רווח בין מילה למילה)<textarea id="words" rows="3">${esc(s.words.join(' '))}</textarea></label>
+      <label>סיפור (משפט בכל שורה)<textarea id="story" rows="7">${esc(s.story.join('\n'))}</textarea></label>
+      <p class="hint">כדאי להעתיק את הטקסט עם הניקוד. מקלדת עברית בטאבלט מאפשרת ניקוד בלחיצה ארוכה על אות. אם משנים פריט, צריך להקליט אותו מחדש.</p>
+      <button class="go" id="save">שמירה והמשך להקלטה</button>
+    </section>`);
+  on('#back', 'click', admin);
+  on('#save', 'click', async () => {
+    const val = id => app.querySelector('#' + id).value;
+    const old = JSON.stringify([s.sounds, s.words, s.story]);
+    s.title = val('title').trim() || 'דף קריאה';
+    s.sounds = val('sounds').split(/\s+/).filter(Boolean);
+    s.words = val('words').split(/\s+/).filter(Boolean);
+    s.story = val('story').split('\n').map(x => x.trim()).filter(Boolean);
+    if (sheet && old !== JSON.stringify([s.sounds, s.words, s.story])) {
+      // drop recordings whose text changed position or content
+      const prev = JSON.parse(old);
+      for (const [fi, f] of ['sounds', 'words', 'story'].entries()) {
+        for (let i = 0; i < Math.max(prev[fi].length, s[f].length); i++) {
+          if (prev[fi][i] !== s[f][i]) await DB.del('audio', audioKey(s.id, f, i));
+        }
+      }
+    }
+    await DB.put('sheets', s.id, s);
+    recordSheet(s);
+  });
+}
+
+async function recordSheet(s) {
+  const rows = [];
+  for (const st of STAGES) for (let i = 0; i < s[st.field].length; i++) {
+    const a = await DB.get('audio', audioKey(s.id, st.field, i));
+    rows.push({ st, i, text: s[st.field][i], has: !!a });
+  }
+  show(`
+    <header class="top"><button class="back" id="back">סיום</button><h1>הקלטה: ${esc(s.title)}</h1></header>
+    <section class="card wide">
+      <p>לחצו על "הקלטה" ואמרו את הפריט בקול ברור, כמו שהילד צריך לקרוא אותו. ההקלטה נעצרת לבד כשמפסיקים לדבר. לצלילים בלי ניקוד (כמו ת או ף) אמרו את הצליל כמו שלימדו בכיתה.</p>
+      <button class="go" id="all">להקליט את כל מה שחסר ברצף</button>
+      ${STAGES.map(st => `<h3>${st.name}</h3><div class="reclist">${rows.filter(r => r.st === st).map(r => `
+        <div class="recrow ${r.has ? 'has' : ''}" data-k="${st.field}|${r.i}">
+          <span class="txt ${st.id}">${esc(r.text)}</span>
+          <button class="rec">הקלטה</button><button class="ply ghost" ${r.has ? '' : 'disabled'}>השמעה</button>
+        </div>`).join('')}</div>`).join('')}
+    </section>`);
+  on('#back', 'click', () => { Audio16.releaseMic(); admin(); });
+  async function recOne(row) {
+    const [field, i] = row.dataset.k.split('|');
+    const btn = row.querySelector('.rec');
+    btn.textContent = 'מקליט...'; row.classList.add('live');
+    const rec = Audio16.record({ maxMs: field === 'story' ? 15000 : 5000, silenceMs: field === 'story' ? 1500 : 900 });
+    btn.onclick = () => rec.stop();
+    const pcm = await rec.done;
+    const t = Audio16.trim(pcm);
+    row.classList.remove('live'); btn.textContent = 'הקלטה'; btn.onclick = () => recOne(row);
+    if (!t) { btn.textContent = 'לא נשמע, שוב'; return false; }
+    await DB.put('audio', audioKey(s.id, field, +i), { pcm: t, at: Date.now() });
+    row.classList.add('has'); row.querySelector('.ply').disabled = false;
+    return true;
+  }
+  app.querySelectorAll('.recrow').forEach(row => {
+    row.querySelector('.rec').onclick = () => recOne(row).catch(() => { row.querySelector('.rec').textContent = 'אין מיקרופון'; });
+    row.querySelector('.ply').onclick = async () => {
+      const [field, i] = row.dataset.k.split('|');
+      const a = await DB.get('audio', audioKey(s.id, field, +i));
+      if (a) Audio16.play(a.pcm);
+    };
+  });
+  on('#all', 'click', async () => {
+    for (const row of app.querySelectorAll('.recrow:not(.has)')) {
+      row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      await new Promise(r => setTimeout(r, 500));
+      try { await recOne(row); } catch (e) { break; }
+      await new Promise(r => setTimeout(r, 400));
+    }
+  });
+}
+
+// ===================== Start =====================
+(async () => {
+  try {
+    if (!(await DB.get('kv', 'seeded'))) {
+      await DB.put('sheets', FIRST_SHEET.id, FIRST_SHEET);
+      await DB.put('kv', 'seeded', true);
+    }
+  } catch (e) {
+    app.innerHTML = '<section class="card"><p class="big">הדפדפן לא מאפשר שמירה. נסו לפתוח את המשחק ב-Chrome או ב-Safari, לא בחלון פרטי.</p></section>';
+    return;
+  }
+  home();
+})();
+window.__test = { syllables, wordMatch, bare };
+}
