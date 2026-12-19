@@ -267,7 +267,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '8';
+const VERSION = '9';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -310,7 +310,7 @@ async function home() {
     </section>`);
   on('.player[data-id]', 'click', async e => {
     S.player = ps.find(p => p.id === e.currentTarget.dataset.id);
-    sheetList();
+    sheetList(true);
   });
   on('#newp', 'click', newPlayer);
   on('#admin', 'click', adminGate);
@@ -352,13 +352,13 @@ function newPlayer() {
   on('#save', 'click', async () => {
     const p = { id: uid(), name: name.value.trim(), gender, created: Date.now() };
     await DB.put('players', p.id, p);
-    S.player = p; sheetList();
+    S.player = p; sheetList(true);
   });
   Speech.say('מה השם שלך? אפשר ללחוץ על המיקרופון ולהגיד אותו');
 }
 
 // ===================== Sheets for a player =====================
-async function sheetList() {
+async function sheetList(greet) {
   setTheme('home');
   const ss = await sheets();
   const scs = await Promise.all(ss.map(s => score(S.player.id, s.id)));
@@ -375,7 +375,8 @@ async function sheetList() {
     </section>`);
   on('#back', 'click', home);
   on('.sheet', 'click', e => { S.sheet = ss.find(s => s.id === e.currentTarget.dataset.id); pickTheme(); });
-  Speech.say(g('בחר דף קריאה', 'בחרי דף קריאה'));
+  // Greet the player by name when they pick themselves on the home screen.
+  Speech.say(greet ? ['שלום', S.player.name, g('בחר דף קריאה', 'בחרי דף קריאה')] : g('בחר דף קריאה', 'בחרי דף קריאה'));
 }
 
 async function pickTheme() {
