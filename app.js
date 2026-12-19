@@ -176,6 +176,17 @@ const MIC = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width
 const SPK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
 const GEM = `<svg viewBox="0 0 24 24" class="gem" aria-hidden="true"><path d="M6 3h12l4 6-10 12L2 9z" fill="#5ad1ff"/><path d="M6 3l4 6h4l4-6M2 9h20M10 9l2 12 2-12" stroke="#1b6e9c" stroke-width="1" fill="none"/><path d="M6 3l4 6L2 9z" fill="#9fe6ff"/></svg>`;
 
+// A speaker button that reads an instruction aloud. `text` is read as given;
+// el: read the current text of the element with that id instead.
+const SAY = (text, el) => `<span role="button" tabindex="0" class="say" ${el ? `data-say-el="${el}"` : `data-say="${esc(text)}"`} aria-label="הקראה">${SPK}</span>`;
+document.addEventListener('click', e => {
+  const b = e.target.closest('.say');
+  if (!b) return;
+  e.stopPropagation(); e.preventDefault();
+  const t = b.dataset.sayEl ? (document.getElementById(b.dataset.sayEl) || {}).textContent : b.dataset.say;
+  if (t) Speech.say(t);
+}, true);
+
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
 const app = document.getElementById('app');
@@ -209,7 +220,7 @@ async function home() {
   show(`
     <header class="top"><h1>קוראים עם יהלומים</h1><button class="link" id="admin">כניסת הורים</button></header>
     <section class="who">
-      <h2>מי משחק היום?</h2>
+      <h2 class="ask">מי משחק היום? ${SAY('מי משחק היום? לחצו על השם שלכם. אם אתם משחקים בפעם הראשונה, לחצו על הפלוס, שחקן חדש.')}</h2>
       <div class="players">
         ${ps.map(p => `<button class="player" data-id="${esc(p.id)}"><span class="avatar">${esc(p.name.slice(0, 1))}</span><b>${esc(p.name)}</b><small>${GEM}${totals[p.id] || 0}</small></button>`).join('')}
         <button class="player add" id="newp"><span class="avatar">+</span><b>שחקן חדש</b></button>
@@ -221,20 +232,20 @@ async function home() {
   });
   on('#newp', 'click', newPlayer);
   on('#admin', 'click', adminGate);
-  if (!ps.length) Speech.say('שלום! לחצו על שחקן חדש כדי להתחיל');
+  Speech.say(ps.length ? 'מי משחק היום? לחצו על השם שלכם' : 'שלום! לחצו על הפלוס, שחקן חדש, כדי להתחיל');
 }
 
 function newPlayer() {
   show(`
     <header class="top"><button class="back" id="back">חזרה</button><h1>שחקן חדש</h1></header>
     <section class="card form">
-      <p class="big">מה השם שלך?</p>
+      <p class="big ask">מה השם שלך? ${SAY(Speech.canListen ? 'מה השם שלך? לחצו על המיקרופון הכתום ותגידו את השם בקול. אפשר גם לבקש מאבא או מאמא להקליד אותו.' : 'מה השם שלך? בקשו מאבא או מאמא להקליד את השם.')}</p>
       <div class="row"><input id="pname" autocomplete="off" placeholder="השם שלי" maxlength="20">
       ${Speech.canListen ? `<button class="mic small" id="saymic" aria-label="אמור את שמך">${MIC}</button>` : ''}</div>
-      <p class="hint" id="namehint">${Speech.canListen ? 'אפשר ללחוץ על המיקרופון ולהגיד את השם' : ''}</p>
-      <p class="big">אני</p>
+      <p class="hint ask" id="namehint">${Speech.canListen ? 'אפשר ללחוץ על המיקרופון ולהגיד את השם' : ''}</p>
+      <p class="big ask">אני ${SAY('אתה בן או את בת? לחצו על הכפתור הנכון: בן, או בת.')}</p>
       <div class="row gender"><button class="choice" data-g="m">בן</button><button class="choice" data-g="f">בת</button></div>
-      <button class="go" id="save" disabled>יאללה, מתחילים</button>
+      <div class="row"><button class="go" id="save" disabled>יאללה, מתחילים</button>${SAY('כשהשם כתוב ובחרתם בן או בת, לחצו על הכפתור הכחול, יאללה מתחילים.')}</div>
     </section>`);
   let gender = null;
   const name = app.querySelector('#pname'), save = app.querySelector('#save');
@@ -272,13 +283,13 @@ async function sheetList() {
   const total = scs.reduce((a, s) => a + sheetTotal(s), 0);
   show(`
     <header class="top"><button class="back" id="back">חזרה</button><h1>שלום ${esc(S.player.name)}</h1><span class="gems">${GEM}<b>${total}</b></span></header>
-    <section><h2>${g('בחר', 'בחרי')} דף קריאה</h2>
+    <section><h2 class="ask">${g('בחר', 'בחרי')} דף קריאה ${SAY(g('בחר דף קריאה. כל דף הוא שבוע של קריאה. לחץ על המספר של הדף.', 'בחרי דף קריאה. כל דף הוא שבוע של קריאה. לחצי על המספר של הדף.'))}</h2>
       <div class="sheets">${ss.map((s, i) => {
         const t = sheetTotal(scs[i]);
-        return `<button class="sheet" data-id="${esc(s.id)}"><span class="num">${i + 1}</span><b>${esc(s.title)}</b>
+        return `<button class="sheet" data-id="${esc(s.id)}"><span class="num">${i + 1}</span><b>${esc(s.title)} ${SAY(`דף מספר ${i + 1}. יש לך ${t} יהלומים בדף הזה.`)}</b>
           <span class="stars">${STAGES.map(st => `<i class="${(scs[i].stages[st.id] || {}).best ? 'done' : ''}"></i>`).join('')}</span>
           <small>${GEM}${t} מתוך 300</small></button>`;
-      }).join('') || '<p class="hint">עוד אין דפים. ההורה צריך להוסיף דף בכניסת הורים.</p>'}</div>
+      }).join('') || `<p class="hint ask">עוד אין דפים. ההורה צריך להוסיף דף בכניסת הורים. ${SAY('עוד אין דפים. בקשו מאבא או מאמא להוסיף דף.')}</p>`}</div>
     </section>`);
   on('#back', 'click', home);
   on('.sheet', 'click', e => { S.sheet = ss.find(s => s.id === e.currentTarget.dataset.id); pickTheme(); });
@@ -289,7 +300,7 @@ function pickTheme() {
   setTheme('home');
   const keys = Object.keys(THEMES);
   show(`
-    <header class="top"><button class="back" id="back">חזרה</button><h1>${g('בחר', 'בחרי')} עולם</h1></header>
+    <header class="top"><button class="back" id="back">חזרה</button><h1 class="ask">${g('בחר', 'בחרי')} עולם ${SAY(g('באיזה עולם תרצה לשחק? יש ארבעה עולמות: חלל ורובוטים, דינוזאורים, ממלכת קסמים, וחיות וטבע. לחץ על התמונה שאתה אוהב.', 'באיזה עולם תרצי לשחק? יש ארבעה עולמות: חלל ורובוטים, דינוזאורים, ממלכת קסמים, וחיות וטבע. לחצי על התמונה שאת אוהבת.'))}</h1></header>
     <div class="themes">${keys.map(k => `<button class="theme t-${k}" data-t="${k}">${THEMES[k].svg()}<b>${THEMES[k].name}</b><small>${THEMES[k].group}</small></button>`).join('')}</div>`);
   on('#back', 'click', sheetList);
   on('.theme', 'click', e => { setTheme(e.currentTarget.dataset.t); stageMap(); });
@@ -302,7 +313,7 @@ async function stageMap() {
   show(`
     <header class="top"><button class="back" id="back">חזרה</button><h1>${esc(S.sheet.title)}</h1><span class="gems">${GEM}<b>${sheetTotal(sc)}</b></span></header>
     <section class="map">
-      <div class="guide">${th.svg()}<p class="bubble">${g('בחר שלב. בכל שלב אפשר לזכות עד 100 יהלומים!', 'בחרי שלב. בכל שלב אפשר לזכות עד 100 יהלומים!')}</p></div>
+      <div class="guide">${th.svg()}<p class="bubble" id="mapbubble">${g('בחר שלב. בכל שלב אפשר לזכות עד 100 יהלומים!', 'בחרי שלב. בכל שלב אפשר לזכות עד 100 יהלומים!')}</p>${SAY(g('בחר שלב. שלב אחד: צלילים. שלב שתיים: מילים. שלב שלוש: סיפור. בכל שלב אפשר לזכות עד מאה יהלומים.', 'בחרי שלב. שלב אחד: צלילים. שלב שתיים: מילים. שלב שלוש: סיפור. בכל שלב אפשר לזכות עד מאה יהלומים.'))}</div>
       <div class="path">${STAGES.map((st, i) => {
         const b = (sc.stages[st.id] || {}).best;
         return `<button class="stage" data-i="${i}"><span class="step">${i + 1}</span><b>${st.name}</b><small>${b != null ? GEM + b : 'עוד לא שיחקת'}</small></button>`;
@@ -332,12 +343,12 @@ async function play(stage) {
   // The sound stage can only be checked against the parent's recordings.
   if (stage.id === 'sounds' && missing) {
     show(`<header class="top"><button class="back" id="back">חזרה</button><h1>${stage.name}</h1></header>
-      <section class="card"><p class="big">הצלילים של הדף הזה עוד לא הוקלטו.</p><p>ההורה צריך להיכנס לכניסת הורים ולהקליט אותם.</p></section>`);
+      <section class="card"><p class="big ask">הצלילים של הדף הזה עוד לא הוקלטו. ${SAY('השלב הזה עוד לא מוכן. בקשו מאבא או מאמא להקליט את הצלילים, ובינתיים אפשר לשחק בשלב אחר.')}</p><p>ההורה צריך להיכנס לכניסת הורים ולהקליט אותם.</p></section>`);
     on('#back', 'click', stageMap); return;
   }
   if (stage.id !== 'sounds' && !Speech.canListen && missing) {
     show(`<header class="top"><button class="back" id="back">חזרה</button><h1>${stage.name}</h1></header>
-      <section class="card"><p class="big">הדפדפן הזה לא יודע לזהות דיבור.</p><p>אפשר לשחק ב-Chrome, או להקליט את המילים בכניסת הורים.</p></section>`);
+      <section class="card"><p class="big ask">הדפדפן הזה לא יודע לזהות דיבור. ${SAY('השלב הזה לא עובד בטאבלט הזה. בקשו עזרה מאבא או מאמא.')}</p><p>אפשר לשחק ב-Chrome, או להקליט את המילים בכניסת הורים.</p></section>`);
     on('#back', 'click', stageMap); return;
   }
   // Prepare features of the sounds for comparison.
@@ -361,7 +372,7 @@ async function play(stage) {
       <header class="top"><button class="back" id="back">יציאה</button><h1>${stage.name}</h1><span class="count">${idx + 1} מתוך ${items.length}</span></header>
       <div class="progress"><i style="width:${pct}%"></i></div>
       <section class="stagebox">
-        <div class="guide small">${th.svg()}<p class="bubble" id="bubble"></p></div>
+        <div class="guide small">${th.svg()}<p class="bubble" id="bubble"></p>${SAY('', 'bubble')}</div>
         ${inner}
         <div class="controls">
           <button class="tool" id="hear" aria-label="שמע">${SPK}<span>${g('שמע', 'שמעי')}</span></button>
@@ -391,7 +402,7 @@ async function play(stage) {
       const ws = it.split(/\s+/);
       frame(`<div class="target story">${ws.map((w, i) => `<span data-w="${i}">${esc(w)}</span>`).join(' ')}</div>`);
     }
-    bubble(intro);
+    bubble(intro + ' ' + g('כדי לשמוע איך קוראים, לחץ על שמע.', 'כדי לשמוע איך קוראים, לחצי על שמעי.'));
     app.querySelector('#mic').onclick = attempt;
     if (idx === 0 && tries === 0) Speech.say(intro);
   }
@@ -529,7 +540,7 @@ async function play(stage) {
     show(`
       <section class="result">
         ${th.svg()}
-        <h1>${gems === 100 ? 'קריאה מושלמת!' : 'סיימת את השלב!'}</h1>
+        <h1 class="ask" id="restitle">${gems === 100 ? 'קריאה מושלמת!' : 'סיימת את השלב!'} ${SAY(`${gems === 100 ? 'קריאה מושלמת!' : 'סיימת את השלב!'} ${g('זכית', 'זכית')} ב ${gems} יהלומים. ${g('לחץ על לשלבים כדי לבחור שלב אחר, או על לשחק שוב.', 'לחצי על לשלבים כדי לבחור שלב אחר, או על לשחק שוב.')}`)}</h1>
         <p class="won">${GEM}<b id="count">0</b></p>
         <p>${prev.best && prev.best > gems ? `השיא שלך בשלב הזה: ${prev.best}` : ''}</p>
         <div class="row"><button class="go" id="map">לשלבים</button><button class="ghost" id="replay">לשחק שוב</button></div>

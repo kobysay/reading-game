@@ -48,6 +48,12 @@ textarea{font-family:'Noto Sans Hebrew',Rubik,sans-serif;line-height:1.8}
 .ghost{background:var(--soft);padding:8px 18px}
 .choice{background:var(--soft);padding:10px 34px;font-size:22px;font-weight:600}
 .choice.on{background:var(--accent);color:#1d1b2f}
+/* read-aloud buttons */
+.say{display:inline-grid;place-items:center;width:52px;height:52px;min-height:52px;border-radius:50%;background:var(--accent);color:#1d1b2f;vertical-align:middle;margin-inline-start:10px;flex:none;box-shadow:0 3px 0 rgba(0,0,0,.15)}
+.say svg{width:28px;height:28px}
+.ask{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.result .ask{justify-content:center}
+.sheet b .say{width:44px;height:44px;min-height:44px}.sheet b .say svg{width:22px;height:22px}
 /* players */
 .players{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:16px}
 .player{background:var(--card);padding:18px 10px;display:flex;flex-direction:column;align-items:center;gap:6px;box-shadow:0 3px 0 var(--soft)}
