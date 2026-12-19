@@ -126,29 +126,54 @@ const Speech = window.Speech = (() => {
   if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
   // Ready-made voice clips (voice/<hash>.mp3, numbers voice/n<k>.mp3), made by tools/make_voice.py.
   const clips = new Set();
-  fetch('voice/manifest.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : []).then(a => a.forEach(x => clips.add(x))).catch(() => {});
+  const ready = fetch('voice/manifest.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : []).then(a => a.forEach(x => clips.add(x))).catch(() => {});
   const clipName = p => typeof p === 'number' ? 'n' + p : clipHash(p);
-  let token = 0, player = null;
+  let token = 0;
+  // One audio element for all clips. iPad only lets a page play sound on its own after the
+  // element has played once inside a tap, so the first tap anywhere plays a silent sound on it.
+  const player = new Audio();
+  const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+  const unlock = () => {
+    document.removeEventListener('pointerdown', unlock, true);
+    if (!player.src || player.src === SILENT) { player.src = SILENT; player.play().catch(() => {}); }
+  };
+  document.addEventListener('pointerdown', unlock, true);
+  // Resolves 'done' when the clip played to its end, 'cut' when it was stopped or failed after
+  // it began, and 'failed' when it never started (then the device voice may stand in).
   function playClip(name) {
     return new Promise(res => {
-      const a = new Audio('voice/' + name + '.mp3');
-      player = a;
-      a.onended = res; a.onerror = () => res(false);
-      a.play().then(() => {}, () => res(false));
+      let started = false;
+      player.onplaying = () => { started = true; };
+      player.onended = () => res('done');
+      player.onerror = () => res(started ? 'cut' : 'failed');
+      player.onpause = () => { if (!player.ended) res(started ? 'cut' : 'failed'); };
+      player.src = 'voice/' + name + '.mp3';
+      player.play().catch(() => res(started ? 'cut' : 'failed'));
     });
   }
+  // Stop whatever is being said: a clip or the device voice.
+  let lastCancel = 0;
+  function stop() {
+    token++;
+    lastCancel = Date.now();
+    try { player.pause(); } catch (e) {}
+    if ('speechSynthesis' in window && (speechSynthesis.speaking || speechSynthesis.pending)) speechSynthesis.cancel();
+  }
   // Say a phrase, or a list of parts (strings and numbers). Each part with a ready-made clip
-  // plays the clip; a part without one (such as a child's name) uses the device voice.
+  // plays the clip; only a part without one (such as a child's name) uses the device voice.
   async function speak(parts) {
     parts = (Array.isArray(parts) ? parts : [parts]).filter(x => x !== '' && x != null);
     if (!parts.length) return;
-    const my = ++token;
-    if (player) { try { player.pause(); } catch (e) {} }
+    stop();
+    const my = token;
+    await Promise.race([ready, new Promise(r => setTimeout(r, 2500))]);
+    if (my !== token) return;
     if (!clips.size) return say(parts.join(' '));
     for (const p of parts) {
       if (my !== token) return;
-      const ok = clips.has(clipName(p)) ? await playClip(clipName(p)) : false;
-      if (ok === false) { if (my !== token) return; await say(String(p)); }
+      const r = clips.has(clipName(p)) ? await playClip(clipName(p)) : 'failed';
+      if (my !== token) return;
+      if (r === 'failed') await say(String(p));
     }
   }
   let failedWay = 0; // remembers which way failed, so later lines start with one that works
@@ -181,8 +206,9 @@ const Speech = window.Speech = (() => {
         ss.speak(u);
       };
       // Chrome on Android silently drops an utterance spoken right after cancel()
-      if (ss.speaking || ss.pending) { ss.cancel(); setTimeout(go, 150); } else go();
-      setTimeout(res, 1800 + text.length * 110);
+      if (ss.speaking || ss.pending) { ss.cancel(); setTimeout(go, 150); }
+      else if (Date.now() - lastCancel < 150) setTimeout(go, 150); else go();
+      setTimeout(res, 4000 + text.length * 150);
     });
   }
   const voiceInfo = () => {
@@ -192,35 +218,54 @@ const Speech = window.Speech = (() => {
     return voice ? { ok: true, name: voice.name } : { ok: false, why: n ? 'nohebrew' : 'novoices' };
   };
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  // Listen once. continuous: keep going until a pause of `quietMs` or stop().
-  function listen({ continuous = false, quietMs = 2200, onInterim } = {}) {
-    let r, stopFn = () => {};
+  // Listen to the child. Phones end recognition at the first short pause, so it is started again
+  // until the child has been quiet for `quietMs` after speaking, nothing was heard for `waitMs`,
+  // `maxMs` passed, or stop() is called (the mic button).
+  function listen({ quietMs = 2500, waitMs = 8000, maxMs = 20000, onInterim } = {}) {
+    let finish = () => {};
     const done = new Promise((resolve, reject) => {
       if (!Rec) return reject(new Error('unsupported'));
-      r = new Rec();
-      r.lang = 'he-IL'; r.interimResults = true; r.maxAlternatives = 5; r.continuous = continuous;
-      const finals = []; let interim = ''; let alts = []; let timer;
-      const bump = () => { clearTimeout(timer); if (continuous) timer = setTimeout(() => r.stop(), quietMs); };
-      r.onresult = e => {
-        interim = '';
-        for (let i = e.resultIndex; i < e.results.length; i++) {
-          const res = e.results[i];
-          if (res.isFinal) {
-            finals.push(res[0].transcript);
-            alts = alts.concat(Array.from(res).map(a => a.transcript));
-          } else interim += res[0].transcript;
-        }
-        if (onInterim) onInterim((finals.join(' ') + ' ' + interim).trim());
-        bump();
-      };
-      r.onerror = e => { if (e.error !== 'no-speech' && e.error !== 'aborted') reject(new Error(e.error)); };
-      r.onend = () => { clearTimeout(timer); resolve({ text: (finals.join(' ') + ' ' + interim).trim(), alts }); };
-      stopFn = () => { try { r.stop(); } catch (e) {} };
-      r.start(); bump();
+      stop();
+      const finals = [], t0 = Date.now();
+      let alts = [], interim = '', over = false, timer, maxTimer, r, starts = 0, lastStart = 0;
+      const text = () => (finals.join(' ') + ' ' + interim).trim();
+      const end = () => { if (over) return; over = true; clearTimeout(timer); clearTimeout(maxTimer); try { r && r.stop(); } catch (e) {} setTimeout(() => resolve({ text: text(), alts }), 350); };
+      const wait = ms => { clearTimeout(timer); timer = setTimeout(end, ms); };
+      finish = end;
+      function begin() {
+        if (over) return;
+        r = new Rec();
+        r.lang = 'he-IL'; r.interimResults = true; r.maxAlternatives = 5; r.continuous = false;
+        r.onresult = e => {
+          interim = '';
+          for (let i = e.resultIndex; i < e.results.length; i++) {
+            const res = e.results[i];
+            if (res.isFinal) { finals.push(res[0].transcript); alts = alts.concat(Array.from(res).map(a => a.transcript)); }
+            else interim += res[0].transcript;
+          }
+          if (onInterim) onInterim(text());
+          wait(quietMs);
+        };
+        r.onerror = e => {
+          if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { over = true; clearTimeout(timer); clearTimeout(maxTimer); reject(new Error('not-allowed')); }
+        };
+        r.onend = () => {
+          if (interim) { finals.push(interim); interim = ''; }
+          if (over) return;
+          // start again, unless it keeps ending at once (then give up)
+          if (Date.now() - lastStart < 400 && ++starts > 5) return end();
+          setTimeout(begin, 80);
+        };
+        lastStart = Date.now();
+        try { r.start(); } catch (e) { setTimeout(begin, 200); }
+      }
+      wait(waitMs);
+      maxTimer = setTimeout(end, maxMs);
+      begin();
     });
-    return { done, stop: () => stopFn() };
+    return { done, stop: () => finish() };
   }
-  return { say: speak, tts: say, listen, voiceInfo, hasClips: () => clips.size > 0, canListen: !!Rec };
+  return { say: speak, tts: say, stop, listen, voiceInfo, hasClips: () => clips.size > 0, canListen: !!Rec };
 })();
 
 // ===================== Themes =====================
@@ -265,7 +310,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '11';
+const VERSION = '12';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -499,7 +544,7 @@ async function play(stage) {
   let busy = false;
   async function attempt() {
     if (busy) return; busy = true;
-    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    Speech.stop();
     const mic = app.querySelector('#mic'); mic.classList.add('live');
     const lvl = app.querySelector('#lvl');
     let verdict;
@@ -507,7 +552,7 @@ async function play(stage) {
       if (stage.id === 'story') verdict = await checkSentence();
       else if (feats) {
         bubble(g('אני מקשיב...', 'אני מקשיבה...'));
-        const rec = Audio16.record({ onLevel: v => { if (lvl) lvl.style.width = (v * 100) + '%'; } });
+        const rec = Audio16.record({ maxMs: 8000, silenceMs: 1600, onLevel: v => { if (lvl) lvl.style.width = (v * 100) + '%'; } });
         mic.onclick = () => rec.stop();
         const pcm = await rec.done;
         mic.onclick = attempt;
@@ -516,13 +561,15 @@ async function play(stage) {
         verdict = j.heard ? (j.ok ? 1 : 0) : null;
       } else {
         bubble(g('אני מקשיב...', 'אני מקשיבה...'));
-        const l = Speech.listen();
+        // stop as soon as the word is heard; otherwise wait for a pause after speaking
+        const hit = h => wordMatch(h, items[idx]) || bare(h).split(' ').some(x => wordMatch(x, items[idx]));
+        const l = Speech.listen({ quietMs: 2500, waitMs: 8000, maxMs: 15000, onInterim: h => { if (hit(h)) setTimeout(() => l.stop(), 300); } });
         mic.onclick = () => l.stop();
         const r = await l.done;
         mic.onclick = attempt;
         const heard = [r.text].concat(r.alts).filter(Boolean);
         if (!heard.length) verdict = null;
-        else verdict = heard.some(h => wordMatch(h, items[idx]) || bare(h).split(' ').some(x => wordMatch(x, items[idx]))) ? 1 : 0;
+        else verdict = heard.some(hit) ? 1 : 0;
       }
     } catch (err) {
       bubble(err.message === 'not-allowed' || err.name === 'NotAllowedError' ? 'צריך לאשר גישה למיקרופון' : 'המיקרופון לא עבד, נסו שוב');
@@ -587,7 +634,8 @@ async function play(stage) {
       });
       ws.forEach((_, i) => { const el = app.querySelector(`[data-w="${i}"]`); if (el) el.className = marks[i] ? 'ok' : ''; });
     };
-    const l = Speech.listen({ continuous: true, onInterim: paint });
+    // a long, patient listen: stops after 4 seconds of quiet, when every word was read, or on the mic button
+    const l = Speech.listen({ quietMs: 4000, waitMs: 9000, maxMs: 60000, onInterim: h => { paint(h); if (marks.every(Boolean)) setTimeout(() => l.stop(), 300); } });
     app.querySelector('#mic').onclick = () => l.stop();
     const r = await l.done;
     app.querySelector('#mic').onclick = attempt;
