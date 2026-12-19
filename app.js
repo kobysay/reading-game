@@ -287,10 +287,11 @@ const Speech = window.Speech = (() => {
 // ===================== Themes =====================
 // Any child can pick any world; boy/girl only changes how instructions are phrased.
 const THEMES = {
-  space: { name: 'חלל ורובוטים', levelUp: 'הרובוט שלך השתדרג!' },
-  dino: { name: 'דינוזאורים', levelUp: 'הדינוזאור שלך גדל!' },
-  magic: { name: 'ממלכת קסמים', levelUp: 'הפיה שלך קיבלה כוח קסם חדש!' },
-  nature: { name: 'חיות וטבע', levelUp: 'החתול שלך גדל!' }
+  // levelUp: a new level in the same form; evolve: a new form; forms: the five forms' names
+  space: { name: 'חלל ורובוטים', levelUp: 'הרובוט שלך השתדרג!', evolve: 'הרובוט שלך התפתח!', forms: ['רובוט כדור', 'רובוט קטן', 'רובוט חוקר', 'רובוט לוחם', 'רובוט הזהב האגדי'] },
+  dino: { name: 'דינוזאורים', levelUp: 'הדינוזאור שלך גדל!', evolve: 'הדינוזאור שלך התפתח!', forms: ['ביצה', 'דינוזאור תינוק', 'דינוזאור צעיר', 'דינוזאור לוחם', 'מלך הדרקונים'] },
+  magic: { name: 'ממלכת קסמים', levelUp: 'הפיה שלך קיבלה כוח קסם חדש!', evolve: 'הפיה שלך התפתחה!', forms: ['ניצן קסום', 'פיה תינוקת', 'פיה קטנה', 'פיה גדולה', 'מלכת הפיות'] },
+  nature: { name: 'חיות וטבע', levelUp: 'החתול שלך גדל!', evolve: 'החתול שלך התפתח!', forms: ['גור ישן', 'גור חתולים', 'חתול צעיר', 'חתול הרפתקן', 'מלך החתולים'] }
 };
 // Successes in each world, per player: they make the world's companion grow.
 const buddyKey = (t, pid) => 'buddy|' + (pid || S.player.id) + '|' + t;
@@ -384,7 +385,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '17';
+const VERSION = '18';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -776,7 +777,10 @@ async function play(stage) {
   async function levelUp(level) {
     const d = document.createElement('div');
     d.className = 'levelup';
-    d.innerHTML = `<div class="lucard">${Buddies.svg(S.theme, bc, 'buddy big')}<h2>${esc(THEMES[S.theme].levelUp)}</h2><p>רמה ${level + 1}</p></div>`;
+    const T = THEMES[S.theme], form = Buddies.formOf(level), evolved = form !== Buddies.formOf(level - 1);
+    const title = evolved ? T.evolve : T.levelUp;
+    // on a new form, the old form flips and comes down as the new one
+    d.innerHTML = `<div class="lucard"><div class="buddy evo">${Buddies.svg(S.theme, evolved ? bc - 1 : bc, 'buddy big')}</div><h2>${esc(title)}</h2><p>${evolved ? esc(T.forms[form]) + ' · ' : ''}רמה ${level + 1}</p></div>`;
     document.body.appendChild(d);
     const card = d.querySelector('.lucard');
     for (let i = 0; i < 14; i++) {
@@ -789,10 +793,11 @@ async function play(stage) {
       card.appendChild(b);
     }
     celebrate(true);
-    const buddy = d.querySelector('.buddy');
+    const buddy = d.querySelector('.evo');
+    if (evolved) setTimeout(() => { buddy.innerHTML = Buddies.svg(S.theme, bc, 'buddy big'); }, 520);
     // a backflip, then a power pose
     await Promise.all([
-      Speech.say(THEMES[S.theme].levelUp),
+      Speech.say(evolved ? [title, T.forms[form]] : title),
       Buddies.act(buddy, 'flip').then(() => Buddies.act(buddy, 'pose'))
     ]);
     await new Promise(r => setTimeout(r, 700));
