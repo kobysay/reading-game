@@ -272,7 +272,10 @@ const Speech = window.Speech = (() => {
   // iPhone and iPad have no speech recognition in a Home Screen web app or inside another app's browser,
   // and some devices refuse it (Siri or Dictation off). Then the game checks against the parent's recordings.
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  let recBroken = ios && (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches) ? 'standalone' : '';
+  // Chrome, Firefox and Edge on iPhone/iPad run on Apple's engine without speech recognition.
+  const iosOther = ios && /CriOS|FxiOS|EdgiOS|OPiOS/.test(navigator.userAgent);
+  let recBroken = iosOther ? 'ios-browser'
+    : ios && (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches) ? 'standalone' : '';
   return {
     say: speak, tts: say, stop, listen, voiceInfo, hasClips: () => clips.size > 0,
     get canListen() { return !!Rec && !recBroken; },
@@ -381,7 +384,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '15';
+const VERSION = '16';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -556,7 +559,9 @@ async function play(stage) {
   }
   if (stage.id !== 'sounds' && !Speech.canListen && missing) {
     show(`<header class="top"><button class="back" id="back">חזרה</button><h1>${stage.name}</h1></header>
-      <section class="card"><p class="big ask">הדפדפן הזה לא יודע לזהות דיבור. ${SAY('השלב הזה לא עובד בטאבלט הזה. בקשו עזרה מאבא או מאמא.')}</p><p>${IS_IOS ? 'פתחו את הקישור ישירות ב-Safari (לא מתוך אפליקציה אחרת ולא מסמל במסך הראשי)' : 'אפשר לשחק ב-Chrome'}, או להקליט את ${stage.id === 'story' ? 'הסיפור' : 'המילים'} בכניסת הורים.</p></section>`);
+      <section class="card"><p class="big ask">השלב הזה עוד לא מוכן בדפדפן הזה. ${SAY('השלב הזה עוד לא מוכן. בקשו מאבא או מאמא להקליט אותו, ובינתיים אפשר לשחק בשלב אחר.')}</p>
+        <p>בדפדפן הזה אין זיהוי דיבור, ולכן המשחק בודק את הקריאה לפי ההקלטות של ההורה. חסרות ${missing} הקלטות של ${stage.id === 'story' ? 'הסיפור' : 'המילים'} בדף הזה: ההורה צריך להיכנס לכניסת הורים › הקלטה ולהקליט אותן.</p>
+        <p class="hint">${IS_IOS ? 'אפשר גם לפתוח את הקישור ישירות ב-Safari, שם יש זיהוי דיבור.' : 'אפשר גם לשחק ב-Chrome, שם יש זיהוי דיבור.'}</p></section>`);
     on('#back', 'click', stageMap); return;
   }
   // Prepare features of the sounds for comparison.
