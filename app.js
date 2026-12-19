@@ -267,7 +267,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '9';
+const VERSION = '10';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -621,7 +621,8 @@ async function play(stage) {
     const wrap = app.querySelector('#buddy');
     if (wrap) {
       wrap.innerHTML = Buddies.svg(S.theme, bc) + buddyBar(bc);
-      wrap.classList.remove('grow'); void wrap.offsetWidth; wrap.classList.add('grow');
+      // a cheer move: jump, dance, spin or hop
+      if (after === before) await Buddies.cheer(wrap.querySelector('.buddy'));
     }
     if (after > before) await levelUp(after);
   }
@@ -630,9 +631,24 @@ async function play(stage) {
     d.className = 'levelup';
     d.innerHTML = `<div class="lucard">${Buddies.svg(S.theme, bc, 'buddy big')}<h2>${esc(THEMES[S.theme].levelUp)}</h2><p>רמה ${level + 1}</p></div>`;
     document.body.appendChild(d);
+    const card = d.querySelector('.lucard');
+    for (let i = 0; i < 14; i++) {
+      const b = document.createElement('i');
+      const a = Math.PI * 2 * i / 14;
+      b.className = 'burst';
+      b.style.setProperty('--x', Math.round(Math.cos(a) * 190) + 'px');
+      b.style.setProperty('--y', Math.round(Math.sin(a) * 190) + 'px');
+      b.style.animationDelay = '.45s';
+      card.appendChild(b);
+    }
     celebrate(true);
-    await Speech.say(THEMES[S.theme].levelUp);
-    await new Promise(r => setTimeout(r, 1400));
+    const buddy = d.querySelector('.buddy');
+    // a backflip, then a power pose
+    await Promise.all([
+      Speech.say(THEMES[S.theme].levelUp),
+      Buddies.act(buddy, 'flip').then(() => Buddies.act(buddy, 'pose'))
+    ]);
+    await new Promise(r => setTimeout(r, 700));
     d.classList.add('out');
     setTimeout(() => d.remove(), 400);
   }
@@ -663,6 +679,8 @@ async function play(stage) {
     let c = 0; const el = app.querySelector('#count');
     const tick = () => { c = Math.min(gems, c + Math.max(1, Math.round(gems / 30))); el.textContent = c; if (c < gems) requestAnimationFrame(tick); };
     tick(); celebrate(true);
+    const rb = app.querySelector('.result .buddy');
+    setTimeout(() => Buddies.act(rb, gems >= 70 ? 'flip' : 'jump').then(() => gems >= 70 && Buddies.act(rb, 'dance')), 600);
     Speech.say([gems === 100 ? 'קריאה מושלמת!' : 'סיימת את השלב!', 'קיבלת', gems, 'יהלומים!']);
     on('#map', 'click', stageMap);
     on('#replay', 'click', () => play(stage));
