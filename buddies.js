@@ -15,33 +15,73 @@ const Buddies = (() => {
 
   const K = '#1b1035'; // outline
   const OL = (w = 6) => `stroke="${K}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round"`;
-  // A shape with a dark base, a lit face shifted up-left, an optional shine and a thick outline.
+  const rgb = c => c.slice(1).match(/../g).map(x => parseInt(x, 16));
+  const mix = (c, to, t) => '#' + rgb(c).map((v, i) => Math.round(v + (rgb(to)[i] - v) * t).toString(16).padStart(2, '0')).join('');
+  // Shared pieces of every drawing: soft blurs, a shine, a ground shadow and surface textures.
+  const SHARED = `<defs>
+    <filter id="bSoft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter>
+    <filter id="bSoft2" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="1.6"/></filter>
+    <radialGradient id="bShine"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".6" stop-color="#fff" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="bGround"><stop offset="0" stop-color="#1b1035" stop-opacity=".45"/><stop offset=".6" stop-color="#1b1035" stop-opacity=".18"/><stop offset="1" stop-color="#1b1035" stop-opacity="0"/></radialGradient>
+    <radialGradient id="bEyeW" cx=".45" cy=".35" r=".75"><stop offset=".55" stop-color="#fff"/><stop offset="1" stop-color="#cfd5ea"/></radialGradient>
+    <linearGradient id="gOrange" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd27a"/><stop offset=".5" stop-color="#ff8a1f"/><stop offset="1" stop-color="#c24e05"/></linearGradient>
+    <linearGradient id="gGold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff3a8"/><stop offset=".45" stop-color="#ffd23f"/><stop offset="1" stop-color="#d08a00"/></linearGradient>
+    <linearGradient id="gMetal" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8a94aa"/><stop offset=".35" stop-color="#5b6478"/><stop offset="1" stop-color="#2e3446"/></linearGradient>
+    <linearGradient id="gVisor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a3770"/><stop offset="1" stop-color="#070b1f"/></linearGradient>
+    <linearGradient id="gWing" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#c9f1ff"/><stop offset="1" stop-color="#8fd6ff"/></linearGradient>
+    <linearGradient id="gRed" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8a8a"/><stop offset=".5" stop-color="#ff4f4f"/><stop offset="1" stop-color="#b81d2c"/></linearGradient>
+    <radialGradient id="gGlow" cx=".4" cy=".35" r=".7"><stop offset="0" stop-color="#ffffff"/><stop offset=".35" stop-color="#bff9ff"/><stop offset="1" stop-color="#22c3e6"/></radialGradient>
+    <radialGradient id="gPink" cx=".4" cy=".35" r=".7"><stop offset="0" stop-color="#ffffff"/><stop offset=".35" stop-color="#ffc2ee"/><stop offset="1" stop-color="#e02fa8"/></radialGradient>
+    <pattern id="pScale" width="14" height="12" patternUnits="userSpaceOnUse"><path d="M0 12 Q7 2 14 12 M-7 6 Q0 -4 7 6 M7 6 Q14 -4 21 6" fill="none" stroke="#000" stroke-opacity=".16" stroke-width="1.8"/></pattern>
+    <pattern id="pPanel" width="26" height="26" patternUnits="userSpaceOnUse"><path d="M0 0 H26 M0 0 V26" fill="none" stroke="#000" stroke-opacity=".13" stroke-width="1.6"/><circle cx="4" cy="4" r="1.5" fill="#000" fill-opacity=".22"/><circle cx="22" cy="4" r="1.5" fill="#000" fill-opacity=".22"/></pattern>
+    <pattern id="pTabby" width="26" height="16" patternUnits="userSpaceOnUse"><path d="M3 10 Q13 2 23 10" fill="none" stroke="#7a3a08" stroke-opacity=".28" stroke-width="3.2" stroke-linecap="round"/></pattern>
+    <pattern id="pDots" width="18" height="18" patternUnits="userSpaceOnUse"><path d="M5 2 l1.2 2.8 l2.8 1.2 l-2.8 1.2 l-1.2 2.8 l-1.2 -2.8 l-2.8 -1.2 l2.8 -1.2z" fill="#fff" fill-opacity=".7"/><circle cx="13" cy="13" r="1.3" fill="#fff" fill-opacity=".6"/></pattern>
+    <pattern id="pHair" width="9" height="40" patternUnits="userSpaceOnUse"><path d="M4 0 Q8 10 4 20 Q0 30 4 40" fill="none" stroke="#000" stroke-opacity=".14" stroke-width="1.6"/></pattern>
+  </defs>`;
+  // Textures by part, set by each companion before it draws (keys are the end of a part's id).
+  let TEX = {};
+  // A rounded, lit shape: a light-to-shadow gradient, a texture, a soft inner shadow on the
+  // lower right, a rim of light on the upper left, a shine with a sparkle, and a thick outline.
   // `shape` is an element without its brackets, e.g. 'rect x="1" y="2" width="3" height="4"'.
-  function blob(id, shape, base, dark, shine, w = 6) {
-    return `<clipPath id="${id}"><${shape}/></clipPath>
-      <${shape} fill="${dark}"/>
-      <g clip-path="url(#${id})"><${shape} fill="${base}" transform="translate(-7 -8)"/>
-      ${shine ? `<ellipse cx="${shine[0]}" cy="${shine[1]}" rx="13" ry="7" fill="#fff" opacity=".55" transform="rotate(${shine[2] || -25} ${shine[0]} ${shine[1]})"/>` : ''}</g>
+  function blob(id, shape, base, dark, shine, w = 5.5) {
+    const tex = TEX[id.replace(/^[a-z]{2}\d+/, '')];
+    return `<radialGradient id="${id}g" cx=".34" cy=".26" r=".9"><stop offset="0" stop-color="${mix(base, '#ffffff', 0.42)}"/><stop offset=".42" stop-color="${base}"/><stop offset="1" stop-color="${dark}"/></radialGradient>
+      <clipPath id="${id}"><${shape}/></clipPath>
+      <${shape} fill="url(#${id}g)"/>
+      <g clip-path="url(#${id})">
+        ${tex ? `<${shape} fill="url(#${tex})"/>` : ''}
+        <${shape} fill="none" stroke="${mix(dark, '#000000', 0.3)}" stroke-width="14" opacity=".5" filter="url(#bSoft)" transform="translate(-6 -8)"/>
+        <${shape} fill="none" stroke="#fff" stroke-width="5" opacity=".45" filter="url(#bSoft2)" transform="translate(3 4)"/>
+        ${shine ? `<ellipse cx="${shine[0]}" cy="${shine[1]}" rx="16" ry="9" fill="url(#bShine)" transform="rotate(${shine[2] || -25} ${shine[0]} ${shine[1]})"/><circle cx="${shine[0] - 5}" cy="${shine[1] - 1}" r="2.6" fill="#fff"/>` : ''}
+      </g>
       <${shape} fill="none" ${OL(w)}/>`;
   }
   function eye(cx, cy, r, iris = K) {
-    return `<g class="eye"><ellipse cx="${cx}" cy="${cy}" rx="${r}" ry="${r * 1.12}" fill="#fff" ${OL(4)}/>
-      <circle cx="${cx + r * 0.2}" cy="${cy + r * 0.15}" r="${r * 0.58}" fill="${iris}"/>
-      ${iris !== K ? `<circle cx="${cx + r * 0.2}" cy="${cy + r * 0.15}" r="${r * 0.3}" fill="${K}"/>` : ''}
-      <circle cx="${cx + r * 0.42}" cy="${cy - r * 0.18}" r="${r * 0.24}" fill="#fff"/></g>`;
+    const ig = 'ir' + iris.slice(1);
+    const irisFill = iris === K ? K : `url(#${ig})`;
+    return `<g class="eye">${iris !== K ? `<radialGradient id="${ig}" cx=".5" cy=".7" r=".6"><stop offset="0" stop-color="${mix(iris, '#ffffff', 0.55)}"/><stop offset=".55" stop-color="${iris}"/><stop offset="1" stop-color="${mix(iris, '#000000', 0.45)}"/></radialGradient>` : ''}
+      <ellipse cx="${cx}" cy="${cy}" rx="${r}" ry="${r * 1.12}" fill="url(#bEyeW)" ${OL(4)}/>
+      <circle cx="${cx + r * 0.2}" cy="${cy + r * 0.15}" r="${r * 0.6}" fill="${irisFill}"/>
+      <circle cx="${cx + r * 0.2}" cy="${cy + r * 0.15}" r="${r * (iris === K ? 0.6 : 0.3)}" fill="${K}"/>
+      <path d="M${cx - r * 0.9} ${cy - r * 0.55} Q${cx} ${cy - r * 1.25} ${cx + r * 0.9} ${cy - r * 0.55}" fill="none" stroke="#000" stroke-opacity=".12" stroke-width="${r * 0.35}"/>
+      <circle cx="${cx + r * 0.45}" cy="${cy - r * 0.15}" r="${r * 0.26}" fill="#fff"/>
+      <circle cx="${cx - r * 0.05}" cy="${cy + r * 0.45}" r="${r * 0.12}" fill="#fff" opacity=".85"/></g>`;
   }
   const brow = (x1, y1, x2, y2) => `<path d="M${x1} ${y1} L${x2} ${y2}" ${OL(7)} fill="none"/>`;
   const at = (lv, n, svg) => (lv >= n ? `<g class="part p${n}">${svg}</g>` : '');
-  const crown = (x, y, w) => `<path d="M${x} ${y} l${w * 0.1} -${w * 0.45} l${w * 0.2} ${w * 0.22} l${w * 0.2} -${w * 0.36} l${w * 0.2} ${w * 0.36} l${w * 0.2} -${w * 0.22} l${w * 0.1} ${w * 0.45}z" fill="#ffd23f" ${OL(5)}/>
+  const crown = (x, y, w) => `<path d="M${x} ${y} l${w * 0.1} -${w * 0.45} l${w * 0.2} ${w * 0.22} l${w * 0.2} -${w * 0.36} l${w * 0.2} ${w * 0.36} l${w * 0.2} -${w * 0.22} l${w * 0.1} ${w * 0.45}z" fill="url(#gGold)" ${OL(5)}/>
     <circle cx="${x + w * 0.5}" cy="${y - w * 0.12}" r="${w * 0.07}" fill="#ff4f8b" ${OL(3)}/>`;
   const aura = (id, c) => `<radialGradient id="${id}"><stop offset=".35" stop-color="${c}" stop-opacity=".75"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient><circle cx="100" cy="112" r="96" fill="url(#${id})" class="aura"/>`;
-  const ground = lv => `<ellipse cx="100" cy="190" rx="${40 + lv * 6}" ry="8" fill="${K}" opacity=".22"/>`;
+  const ground = lv => `<ellipse cx="100" cy="190" rx="${46 + lv * 6}" ry="10" fill="url(#bGround)"/>`;
   const grown = (lv, inner) => `<g transform="translate(100 190) scale(${(0.8 + lv * 0.0286).toFixed(3)}) translate(-100 -190)"><g class="char">${inner}</g></g>`;
   // Five forms: 0 the start (egg, bud, ...), 1 baby (levels 1-2), 2 young (3-4), 3 grown and strong (5-6), 4 legendary (7).
   const formOf = lv => (lv === 0 ? 0 : lv <= 2 ? 1 : lv <= 4 ? 2 : lv <= 6 ? 3 : 4);
   const twinkles = `<circle class="twinkle" cx="34" cy="44" r="4" fill="#ffe14d"/><circle class="twinkle" cx="170" cy="30" r="3" fill="#ffe14d"/><circle class="twinkle" cx="26" cy="140" r="3" fill="#ffe14d"/><circle class="twinkle" cx="180" cy="120" r="3.5" fill="#ffe14d"/>`;
   // A limb: a thick outlined stroke with a coloured core.
-  const limb = (d, c, w = 12) => `<path d="${d}" ${OL(w)} fill="none"/><path d="${d}" stroke="${c}" stroke-width="${w - 7}" fill="none" stroke-linecap="round"/>`;
+  // The core has a shadow line below and a light line above, so it looks round.
+  const limb = (d, c, w = 12) => `<path d="${d}" ${OL(w)} fill="none"/><path d="${d}" stroke="${c}" stroke-width="${w - 7}" fill="none" stroke-linecap="round"/>
+    <path d="${d}" stroke="${mix(c, '#000000', 0.3)}" stroke-width="${Math.max(1.5, (w - 7) * 0.35)}" fill="none" stroke-linecap="round" opacity=".55" transform="translate(1.2 1.6)"/>
+    <path d="${d}" stroke="${mix(c, '#ffffff', 0.55)}" stroke-width="${Math.max(1.2, (w - 7) * 0.28)}" fill="none" stroke-linecap="round" opacity=".8" transform="translate(-1 -1.4)"/>`;
 
   // ---------------- Dinosaur: egg, baby, young, warrior, dragon king ----------------
   function dino(lv) {
@@ -63,7 +103,7 @@ const Buddies = (() => {
         ${blob(id + 'b', 'ellipse cx="100" cy="160" rx="34" ry="26"', b, d, [86, 146])}
         <ellipse cx="104" cy="166" rx="18" ry="15" fill="#fff1b8" ${OL(4)}/>
         ${limb('M130 150 q8 2 8 10', b, 11)}
-        ${at(lv, 2, `<path d="M80 66 l4 -16 l10 12z M98 60 l8 -16 l8 14z M118 64 l10 -12 l2 16z" fill="#ff9b3d" ${OL(4)}/>`)}
+        ${at(lv, 2, `<path d="M80 66 l4 -16 l10 12z M98 60 l8 -16 l8 14z M118 64 l10 -12 l2 16z" fill="url(#gOrange)" ${OL(4)}/>`)}
         ${blob(id + 'h', 'ellipse cx="104" cy="104" rx="48" ry="44"', b, d, [80, 80])}
         <circle cx="78" cy="124" r="7" fill="#ff7aa8" opacity=".6"/><circle cx="134" cy="122" r="7" fill="#ff7aa8" opacity=".6"/>
         ${eye(88, 102, 15)}${eye(122, 102, 15)}
@@ -75,14 +115,14 @@ const Buddies = (() => {
       const [b, d] = ['#6fd66a', '#2f9e44'];
       return `${ground(lv)}${grown(lv, `
         <g class="tail">${blob(id + 't', 'path d="M62 160 Q18 162 8 120 Q32 140 66 134z"', b, d, null)}</g>
-        <path d="M66 124 l-12 -4 l8 -10 l-12 -8 l12 -6 l-6 -12 l14 2" fill="#ff8a1f" ${OL(4)}/>
+        <path d="M66 124 l-12 -4 l8 -10 l-12 -8 l12 -6 l-6 -12 l14 2" fill="url(#gOrange)" ${OL(4)}/>
         ${blob(id + 'l1', 'rect x="68" y="164" width="24" height="24" rx="9"', b, d, null, 5)}${blob(id + 'l2', 'rect x="104" y="164" width="24" height="24" rx="9"', b, d, null, 5)}
         ${blob(id + 'b', 'ellipse cx="94" cy="144" rx="40" ry="38"', b, d, [76, 120])}
         <ellipse cx="104" cy="152" rx="22" ry="24" fill="#fff1b8" ${OL(4)}/>
         <path d="M96 142 h18 M94 154 h22 M98 166 h14" stroke="#e8c76a" stroke-width="3" stroke-linecap="round"/>
         ${at(lv, 4, `<circle cx="70" cy="150" r="6" fill="${d}"/><circle cx="66" cy="128" r="4" fill="${d}"/><circle cx="82" cy="170" r="4" fill="${d}"/>`)}
         ${limb('M126 132 q14 -2 16 10', b, 11)}
-        <path d="M88 50 l-4 -14 l12 8 l4 -14 l10 12 l8 -12 l2 14" fill="#ff8a1f" ${OL(4)}/>
+        <path d="M88 50 l-4 -14 l12 8 l4 -14 l10 12 l8 -12 l2 14" fill="url(#gOrange)" ${OL(4)}/>
         ${blob(id + 'h', 'rect x="76" y="40" width="96" height="72" rx="32"', b, d, [98, 52])}
         ${eye(112, 70, 12)}${eye(144, 70, 12)}
         ${brow(100, 54, 120, 58)}${brow(156, 54, 136, 58)}
@@ -100,7 +140,7 @@ const Buddies = (() => {
       ${ground(lv)}${grown(lv, `
         ${king ? `<g class="wing"><path d="M96 96 Q70 14 4 26 Q28 44 18 66 Q40 60 42 82 Q60 72 64 98 Q78 88 90 112z" fill="#ff8a3d" ${OL(5)}/><path d="M92 100 L22 40 M84 104 L40 78 M80 108 L62 96" ${OL(4)}/></g>` : ''}
         <g class="tail">${blob(id + 't', 'path d="M66 152 Q14 164 2 102 Q26 138 70 120z"', b, d, null)}</g>
-        <path d="M100 40 l-2 -24 l16 14z M84 50 l-14 -20 l22 8z M70 68 l-22 -12 l24 -4z M58 90 l-24 -2 l20 -14z M52 114 l-22 6 l16 -20z" fill="#ff8a1f" ${OL(4)}/>
+        <path d="M100 40 l-2 -24 l16 14z M84 50 l-14 -20 l22 8z M70 68 l-22 -12 l24 -4z M58 90 l-24 -2 l20 -14z M52 114 l-22 6 l16 -20z" fill="url(#gOrange)" ${OL(4)}/>
         ${blob(id + 'l2', 'ellipse cx="122" cy="160" rx="18" ry="22"', d, d, null, 5)}
         ${blob(id + 'f2', 'rect x="108" y="174" width="36" height="14" rx="7"', d, d, null, 5)}
         ${blob(id + 'b', 'path d="M60 150 Q44 96 96 76 Q146 64 152 116 Q156 160 110 172 Q74 176 60 150z"', b, d, [80, 96])}
@@ -121,7 +161,7 @@ const Buddies = (() => {
         ${brow(116, 26, 140, 32)}${brow(170, 24, 148, 30)}
         <circle cx="186" cy="46" r="2.5" fill="${K}"/>
         ${at(lv, 6, `<path d="M176 26 l6 -20 l8 22z" fill="#fff3c4" ${OL(4)}/>`)}
-        ${king ? crown(106, 22, 44) + `<g class="flame"><path d="M186 70 Q206 54 202 74 Q208 90 186 82z" fill="#ff8a1f" ${OL(4)}/><path d="M188 72 Q200 64 198 75 Q200 82 188 79z" fill="#ffe14d"/></g>` : ''}
+        ${king ? crown(106, 22, 44) + `<g class="flame"><path d="M186 70 Q206 54 202 74 Q208 90 186 82z" fill="url(#gOrange)" ${OL(4)}/><path d="M188 72 Q200 64 198 75 Q200 82 188 79z" fill="#ffe14d"/></g>` : ''}
       `)}`;
   }
 
@@ -131,11 +171,11 @@ const Buddies = (() => {
     if (f === 0) {
       const [b, d] = ['#d5dde8', '#8f9db3'];
       return `${ground(0)}<g class="char">
-        <ellipse cx="100" cy="186" rx="22" ry="4" fill="#5ef0ff" opacity=".6"/>
+        <ellipse cx="100" cy="186" rx="22" ry="4" fill="url(#gGlow)" opacity=".6"/>
         <path d="M100 112 V98" ${OL(5)}/><circle cx="100" cy="96" r="6" fill="#9aa5b8" ${OL(4)}/>
         ${blob(id + 'b', 'circle cx="100" cy="146" r="36"', b, d, [84, 124])}
-        <circle cx="100" cy="142" r="20" fill="#10183a" ${OL(5)}/>
-        <g class="eye"><circle cx="100" cy="142" r="11" fill="#5ef0ff"/><circle cx="104" cy="138" r="4" fill="#fff"/></g>
+        <circle cx="100" cy="142" r="20" fill="url(#gVisor)" ${OL(5)}/>
+        <g class="eye"><circle cx="100" cy="142" r="11" fill="url(#gGlow)"/><circle cx="104" cy="138" r="4" fill="#fff"/></g>
         <path d="M92 168 q8 5 16 0" ${OL(4)} fill="none"/>
       </g>`;
     }
@@ -143,39 +183,41 @@ const Buddies = (() => {
       const [b, d] = ['#d5dde8', '#8f9db3'];
       return `${ground(lv)}${grown(lv, `
         ${lv === 1
-          ? `<circle cx="76" cy="178" r="11" fill="#5b6478" ${OL(5)}/><circle cx="124" cy="178" r="11" fill="#5b6478" ${OL(5)}/><circle cx="76" cy="178" r="4" fill="#cbd5e1"/><circle cx="124" cy="178" r="4" fill="#cbd5e1"/>`
-          : `<rect x="76" y="168" width="14" height="14" rx="4" fill="#5b6478" ${OL(4)}/><rect x="110" y="168" width="14" height="14" rx="4" fill="#5b6478" ${OL(4)}/>${blob(id + 'f1', 'rect x="66" y="178" width="30" height="12" rx="6"', b, d, null, 4)}${blob(id + 'f2', 'rect x="104" y="178" width="30" height="12" rx="6"', b, d, null, 4)}`}
+          ? `<circle cx="76" cy="178" r="11" fill="url(#gMetal)" ${OL(5)}/><circle cx="124" cy="178" r="11" fill="url(#gMetal)" ${OL(5)}/><circle cx="76" cy="178" r="4" fill="#cbd5e1"/><circle cx="124" cy="178" r="4" fill="#cbd5e1"/>`
+          : `<rect x="76" y="168" width="14" height="14" rx="4" fill="url(#gMetal)" ${OL(4)}/><rect x="110" y="168" width="14" height="14" rx="4" fill="url(#gMetal)" ${OL(4)}/>${blob(id + 'f1', 'rect x="66" y="178" width="30" height="12" rx="6"', b, d, null, 4)}${blob(id + 'f2', 'rect x="104" y="178" width="30" height="12" rx="6"', b, d, null, 4)}`}
         <rect x="38" y="126" width="18" height="26" rx="9" fill="${d}" ${OL(5)}/><rect x="144" y="126" width="18" height="26" rx="9" fill="${d}" ${OL(5)}/>
         <path d="M100 92 V70" ${OL(5)}/><circle cx="100" cy="66" r="${lv >= 2 ? 9 : 7}" fill="${lv >= 2 ? '#ffe14d' : '#9aa5b8'}" ${OL(4)}/>
         ${blob(id + 'b', 'rect x="54" y="90" width="92" height="84" rx="28"', b, d, [76, 104])}
-        <rect x="66" y="104" width="68" height="40" rx="16" fill="#10183a" ${OL(5)}/>
-        <g class="eye"><circle cx="86" cy="124" r="10" fill="#5ef0ff"/><circle cx="114" cy="124" r="10" fill="#5ef0ff"/><circle cx="89" cy="120" r="3.5" fill="#fff"/><circle cx="117" cy="120" r="3.5" fill="#fff"/></g>
+        <rect x="66" y="104" width="68" height="40" rx="16" fill="url(#gVisor)" ${OL(5)}/><path d="M74 110 L92 110 L80 138 L70 138z" fill="#fff" opacity=".12"/>
+        <g class="eye"><circle cx="86" cy="124" r="10" fill="url(#gGlow)"/><circle cx="114" cy="124" r="10" fill="url(#gGlow)"/><circle cx="89" cy="120" r="3.5" fill="#fff"/><circle cx="117" cy="120" r="3.5" fill="#fff"/></g>
         <path d="M90 156 q10 6 20 0" ${OL(4)} fill="none"/>
-        <circle cx="70" cy="160" r="5" fill="#ff8a1f" ${OL(3)}/>
+        <circle cx="70" cy="160" r="5" fill="url(#gOrange)" ${OL(3)}/>
       `)}`;
     }
     if (f === 2) {
       const [b, d] = ['#7fd0ff', '#3a86d8'];
       return `${ground(lv)}${grown(lv, `
-        ${at(lv, 4, `<rect x="44" y="118" width="18" height="30" rx="6" fill="#5b6478" ${OL(5)}/><rect x="138" y="118" width="18" height="30" rx="6" fill="#5b6478" ${OL(5)}/>
-          <g class="flame"><path d="M46 150 Q53 184 60 150z M140 150 Q147 184 154 150z" fill="#ff8a1f" ${OL(4)}/><path d="M50 152 Q53 170 56 152z M144 152 Q147 170 150 152z" fill="#ffe14d"/></g>`)}
-        <rect x="74" y="150" width="18" height="26" rx="6" fill="#5b6478" ${OL(5)}/><rect x="108" y="150" width="18" height="26" rx="6" fill="#5b6478" ${OL(5)}/>
+        ${at(lv, 4, `<rect x="44" y="118" width="18" height="30" rx="6" fill="url(#gMetal)" ${OL(5)}/><rect x="138" y="118" width="18" height="30" rx="6" fill="url(#gMetal)" ${OL(5)}/>
+          <g class="flame"><path d="M46 150 Q53 184 60 150z M140 150 Q147 184 154 150z" fill="url(#gOrange)" ${OL(4)}/><path d="M50 152 Q53 170 56 152z M144 152 Q147 170 150 152z" fill="#ffe14d"/></g>`)}
+        <rect x="74" y="150" width="18" height="26" rx="6" fill="url(#gMetal)" ${OL(5)}/><rect x="108" y="150" width="18" height="26" rx="6" fill="url(#gMetal)" ${OL(5)}/>
         ${blob(id + 'f1', 'rect x="64" y="172" width="32" height="16" rx="8"', b, d, null, 5)}${blob(id + 'f2', 'rect x="104" y="172" width="32" height="16" rx="8"', b, d, null, 5)}
         <rect x="38" y="108" width="22" height="34" rx="11" fill="${d}" ${OL(5)}/><rect x="140" y="108" width="22" height="34" rx="11" fill="${d}" ${OL(5)}/>
         <circle cx="49" cy="148" r="12" fill="${b}" ${OL(5)}/><circle cx="151" cy="148" r="12" fill="${b}" ${OL(5)}/>
         ${blob(id + 'b', 'rect x="60" y="100" width="80" height="56" rx="20"', b, d, [80, 112])}
-        <rect x="78" y="112" width="44" height="30" rx="9" fill="#10183a" ${OL(4)}/><path d="M83 129 l8 0 l5 -9 l7 16 l5 -7 l9 0" stroke="#4dff8f" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-        <rect x="96" y="14" width="8" height="20" rx="4" fill="#5b6478" ${OL(4)}/><circle cx="100" cy="12" r="10" fill="#ffe14d" ${OL(5)}/>
+        <rect x="78" y="112" width="44" height="30" rx="9" fill="url(#gVisor)" ${OL(4)}/><path d="M83 129 l8 0 l5 -9 l7 16 l5 -7 l9 0" stroke="#4dff8f" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="96" y="14" width="8" height="20" rx="4" fill="url(#gMetal)" ${OL(4)}/><circle cx="100" cy="12" r="10" fill="#ffe14d" ${OL(5)}/>
         ${blob(id + 'h', 'rect x="48" y="28" width="104" height="76" rx="28"', b, d, [68, 40])}
-        <rect x="58" y="42" width="84" height="42" rx="17" fill="#10183a" ${OL(5)}/>
-        <g class="eye"><ellipse cx="81" cy="64" rx="12" ry="13" fill="#5ef0ff"/><ellipse cx="119" cy="64" rx="12" ry="13" fill="#5ef0ff"/><circle cx="85" cy="59" r="4" fill="#fff"/><circle cx="123" cy="59" r="4" fill="#fff"/></g>
+        <rect x="58" y="42" width="84" height="42" rx="17" fill="url(#gVisor)" ${OL(5)}/><path d="M66 48 L86 48 L72 80 L62 80z" fill="#fff" opacity=".12"/>
+        <circle cx="56" cy="40" r="3" fill="#2e3446"/><circle cx="144" cy="40" r="3" fill="#2e3446"/><circle cx="56" cy="92" r="3" fill="#2e3446"/><circle cx="144" cy="92" r="3" fill="#2e3446"/>
+        <path d="M48 66 h-8 M152 66 h8" ${OL(6)}/><circle cx="38" cy="66" r="6" fill="url(#gOrange)" ${OL(4)}/><circle cx="162" cy="66" r="6" fill="url(#gOrange)" ${OL(4)}/>
+        <g class="eye"><ellipse cx="81" cy="64" rx="12" ry="13" fill="url(#gGlow)"/><ellipse cx="119" cy="64" rx="12" ry="13" fill="url(#gGlow)"/><circle cx="85" cy="59" r="4" fill="#fff"/><circle cx="123" cy="59" r="4" fill="#fff"/></g>
         <path d="M68 49 L92 54 M132 49 L108 54" stroke="#5ef0ff" stroke-width="5" stroke-linecap="round"/>
         <path d="M86 93 Q100 102 114 93" ${OL(5)} fill="none"/>
       `)}`;
     }
     const king = f === 4;
     const [b, d] = king ? ['#ffd84d', '#e0960f'] : ['#7fa8ff', '#3a5fd8'];
-    const glow = king ? '#ff5bd1' : '#5ef0ff', acc = king ? '#ff4f8b' : '#ff6a3d';
+    const glow = king ? 'url(#gPink)' : 'url(#gGlow)', acc = king ? '#ff4f8b' : '#ff6a3d';
     return `
       ${king ? aura(id + 'a', '#ffe14d') : ''}
       ${ground(lv)}${grown(lv, `
@@ -185,14 +227,14 @@ const Buddies = (() => {
         <rect x="18" y="96" width="26" height="46" rx="12" fill="${d}" ${OL(5)}/>
         ${blob(id + 'fist', 'circle cx="31" cy="152" r="17"', b, d, [26, 144])}
         <rect x="156" y="96" width="26" height="46" rx="12" fill="${d}" ${OL(5)}/>
-        <rect x="150" y="136" width="42" height="24" rx="7" fill="#2a3352" ${OL(5)}/><circle cx="192" cy="148" r="7" fill="${glow}" ${OL(4)}/>
+        <rect x="150" y="136" width="42" height="24" rx="7" fill="url(#gMetal)" ${OL(5)}/><circle cx="192" cy="148" r="7" fill="${glow}" ${OL(4)}/>
         ${blob(id + 'b', 'path d="M40 78 L160 78 Q168 82 160 94 L140 150 L60 150 L40 94 Q32 82 40 78z"', b, d, [66, 92])}
         <circle cx="100" cy="108" r="15" fill="${glow}" ${OL(5)}/><circle cx="100" cy="108" r="6" fill="#fff"/>
         <path d="M74 132 h52 M80 142 h40" ${OL(4)}/>
         ${blob(id + 'p1', 'ellipse cx="40" cy="84" rx="26" ry="20"', acc, acc, [32, 74])}${blob(id + 'p2', 'ellipse cx="160" cy="84" rx="26" ry="20"', acc, acc, [152, 74])}
         <path d="M74 44 l-12 -16 l16 6z M126 44 l12 -16 l-16 6z" fill="${acc}" ${OL(4)}/>
         ${blob(id + 'h', 'rect x="72" y="30" width="56" height="48" rx="16"', b, d, [84, 38])}
-        <path d="M80 50 L120 50 L116 64 L84 64z" fill="#10183a" ${OL(4)}/>
+        <path d="M80 50 L120 50 L116 64 L84 64z" fill="url(#gVisor)" ${OL(4)}/>
         <g class="eye"><path d="M86 53 L98 58 L86 61z M114 53 L102 58 L114 61z" fill="${glow}"/></g>
         <path d="M88 71 h24" ${OL(4)}/>
         ${king ? crown(74, 28, 52) : ''}
@@ -216,7 +258,7 @@ const Buddies = (() => {
     </g>`;
     if (f === 1) {
       return `${ground(lv)}${grown(lv, `
-        <g class="wing"><ellipse cx="70" cy="128" rx="22" ry="15" transform="rotate(-25 70 128)" fill="#c9f1ff" ${OL(4)}/><ellipse cx="130" cy="128" rx="22" ry="15" transform="rotate(25 130 128)" fill="#c9f1ff" ${OL(4)}/></g>
+        <g class="wing"><ellipse cx="70" cy="128" rx="22" ry="15" transform="rotate(-25 70 128)" fill="url(#gWing)" ${OL(4)}/><ellipse cx="130" cy="128" rx="22" ry="15" transform="rotate(25 130 128)" fill="url(#gWing)" ${OL(4)}/></g>
         <rect x="88" y="170" width="9" height="16" rx="4" fill="${skin[0]}" ${OL(4)}/><rect x="103" y="170" width="9" height="16" rx="4" fill="${skin[0]}" ${OL(4)}/>
         ${blob(id + 'd', 'path d="M100 132 Q80 134 76 160 Q72 178 84 180 Q90 172 100 180 Q110 172 116 180 Q128 178 124 160 Q120 134 100 132z"', '#ff8fc8', '#d9468f', [88, 146])}
         ${blob(id + 'f', 'circle cx="100" cy="96" r="40"', skin[0], skin[1], [80, 72])}
@@ -231,7 +273,7 @@ const Buddies = (() => {
     if (f === 2) {
       const [dress, dressD] = ['#b28bff', '#7a4ee0'], [hair, hairD] = ['#ff6fb5', '#c2357c'];
       return `${ground(lv)}${grown(lv, `
-        <g class="wing"><path d="M92 112 Q40 66 44 104 Q42 136 90 128z" fill="#c9f1ff" ${OL(5)}/><path d="M108 112 Q160 66 156 104 Q158 136 110 128z" fill="#c9f1ff" ${OL(5)}/></g>
+        <g class="wing"><path d="M92 112 Q40 66 44 104 Q42 136 90 128z" fill="url(#gWing)" ${OL(5)}/><path d="M108 112 Q160 66 156 104 Q158 136 110 128z" fill="url(#gWing)" ${OL(5)}/></g>
         <rect x="84" y="166" width="12" height="20" rx="5" fill="${skin[0]}" ${OL(4)}/><rect x="104" y="166" width="12" height="20" rx="5" fill="${skin[0]}" ${OL(4)}/>
         ${blob(id + 'd', 'path d="M100 104 Q78 104 74 130 L62 172 Q100 182 138 172 L126 130 Q122 104 100 104z"', dress, dressD, [86, 126, -15])}
         ${at(lv, 4, '<circle cx="86" cy="150" r="3.5" fill="#fff"/><circle cx="110" cy="162" r="3.5" fill="#fff"/><circle cx="100" cy="136" r="3" fill="#fff"/><circle cx="118" cy="146" r="3" fill="#fff"/>')}
@@ -243,7 +285,7 @@ const Buddies = (() => {
         ${eye(86, 72, 10, '#7a3df0')}${eye(114, 72, 10, '#7a3df0')}
         <circle cx="76" cy="88" r="6" fill="#ff7aa8" opacity=".6"/><circle cx="124" cy="88" r="6" fill="#ff7aa8" opacity=".6"/>
         <path d="M90 90 Q100 100 110 90" ${OL(5)} fill="#fff"/>
-        <path d="M82 34 l4 -12 l8 8 l6 -12 l6 12 l8 -8 l4 12z" fill="#ffd23f" ${OL(4)}/>
+        <path d="M82 34 l4 -12 l8 8 l6 -12 l6 12 l8 -8 l4 12z" fill="url(#gGold)" ${OL(4)}/>
         ${twinkles}
       `)}`;
     }
@@ -256,7 +298,9 @@ const Buddies = (() => {
       ${ground(lv)}${grown(lv, `
         <linearGradient id="${id}w" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc2e6"/><stop offset=".5" stop-color="#c8b4ff"/><stop offset="1" stop-color="#9ff3ff"/></linearGradient>
         <g class="wing"><path d="M96 96 Q36 14 14 66 Q10 106 92 112z M104 96 Q164 14 186 66 Q190 106 108 112z" fill="url(#${id}w)" ${OL(5)}/>
-          <path d="M96 118 Q40 116 40 158 Q66 176 98 128z M104 118 Q160 116 160 158 Q134 176 102 128z" fill="url(#${id}w)" ${OL(5)}/></g>
+          <path d="M96 118 Q40 116 40 158 Q66 176 98 128z M104 118 Q160 116 160 158 Q134 176 102 128z" fill="url(#${id}w)" ${OL(5)}/>
+          <path d="M94 104 Q60 70 30 62 M92 108 Q56 92 22 92 M104 104 Q140 70 170 62 M108 108 Q144 92 178 92 M96 124 Q66 134 50 156 M104 124 Q134 134 150 156" stroke="#fff" stroke-width="2.5" fill="none" opacity=".7"/>
+          <circle cx="40" cy="70" r="6" fill="#fff" opacity=".5"/><circle cx="160" cy="70" r="6" fill="#fff" opacity=".5"/></g>
         ${blob(id + 'hb', 'path d="M72 48 Q66 18 100 16 Q134 18 128 48 L138 132 Q118 126 114 100 L86 100 Q82 126 62 132z"', hair, hairD, null)}
         ${queen ? `<path d="M74 84 Q50 140 46 186 L154 186 Q150 140 126 84z" fill="#b23a8f" ${OL(5)}/>` : ''}
         ${blob(id + 'd', 'path d="M100 78 Q84 80 82 104 L60 184 Q100 194 140 184 L118 104 Q116 80 100 78z"', dress, dressD, [88, 100, -15])}
@@ -274,7 +318,7 @@ const Buddies = (() => {
         <path d="M84 47 l-4 -4 M116 47 l4 -4" ${OL(3)}/>
         <circle cx="84" cy="64" r="4" fill="#ff7aa8" opacity=".6"/><circle cx="116" cy="64" r="4" fill="#ff7aa8" opacity=".6"/>
         <path d="M94 66 Q100 71 106 66" ${OL(4)} fill="none"/>
-        ${queen ? crown(76, 26, 48) : `<path d="M86 26 l3 -9 l6 6 l5 -10 l5 10 l6 -6 l3 9z" fill="#ffd23f" ${OL(4)}/>`}
+        ${queen ? crown(76, 26, 48) : `<path d="M86 26 l3 -9 l6 6 l5 -10 l5 10 l6 -6 l3 9z" fill="url(#gGold)" ${OL(4)}/>`}
         ${twinkles}
       `)}`;
   }
@@ -298,14 +342,14 @@ const Buddies = (() => {
       <g class="tail">${limb('M124 172 Q152 168 148 140', b, 14)}</g>
       ${blob(id + 'b', 'ellipse cx="100" cy="166" rx="30" ry="22"', b, d, [88, 154])}
       ${blob(id + 'p1', 'ellipse cx="86" cy="186" rx="11" ry="6"', b, d, null, 4)}${blob(id + 'p2', 'ellipse cx="114" cy="186" rx="11" ry="6"', b, d, null, 4)}
-      <path d="M58 96 L60 48 L94 74z M142 96 L140 48 L106 74z" fill="${b}" ${OL(5)}/>
+      ${blob(id + 'e', 'path d="M58 96 L60 48 L94 74z M142 96 L140 48 L106 74z"', b, d, null, 5)}
       <path d="M66 82 L67 60 L84 74z M134 82 L133 60 L116 74z" fill="#ff9fc0"/>
       ${blob(id + 'h', 'circle cx="100" cy="110" r="46"', b, d, [74, 84])}
       ${eye(82, 110, 15, '#3bd16f')}${eye(118, 110, 15, '#3bd16f')}
       <path d="M95 128 h10 l-5 6z" fill="#ff4f8b" ${OL(3)}/>
       <path d="M100 134 q-5 6 -10 3 M100 134 q5 6 10 3" ${OL(3)} fill="none"/>
       <path d="M58 122 h-14 M60 130 h-12 M142 122 h14 M140 130 h12" ${OL(3)}/>
-      ${at(lv, 1, `<path d="M78 150 Q100 160 122 150 L122 157 Q100 167 78 157z" fill="#ff4f4f" ${OL(3)}/><circle cx="100" cy="163" r="6" fill="#ffd23f" ${OL(3)}/>`)}
+      ${at(lv, 1, `<path d="M78 150 Q100 160 122 150 L122 157 Q100 167 78 157z" fill="url(#gRed)" ${OL(3)}/><circle cx="100" cy="163" r="6" fill="url(#gGold)" ${OL(3)}/>`)}
       ${at(lv, 2, `<circle cx="158" cy="176" r="13" fill="#ff6fb5" ${OL(4)}/><path d="M148 170 Q158 180 168 170 M150 182 Q160 174 168 182" stroke="#c2357c" stroke-width="2" fill="none"/>`)}
     `)}`;
     if (f === 2) return `${ground(lv)}${grown(lv, `
@@ -314,7 +358,8 @@ const Buddies = (() => {
       ${blob(id + 'b', 'ellipse cx="100" cy="150" rx="40" ry="34"', b, d, [80, 130])}
       <ellipse cx="100" cy="160" rx="22" ry="18" fill="#fff1d6" ${OL(4)}/>
       ${blob(id + 'p1', 'ellipse cx="80" cy="182" rx="15" ry="8"', b, d, null, 5)}${blob(id + 'p2', 'ellipse cx="120" cy="182" rx="15" ry="8"', b, d, null, 5)}
-      <path d="M58 64 L62 22 L92 46z M142 64 L138 22 L108 46z" fill="${b}" ${OL(5)}/>
+      <path d="M76 178 v6 M84 178 v6 M116 178 v6 M124 178 v6" ${OL(2.5)}/>
+      ${blob(id + 'e', 'path d="M58 64 L62 22 L92 46z M142 64 L138 22 L108 46z"', b, d, null, 5)}
       <path d="M66 54 L68 34 L80 46z M134 54 L132 34 L120 46z" fill="#ff9fc0"/>
       ${blob(id + 'h', 'ellipse cx="100" cy="84" rx="44" ry="40"', b, d, [74, 60])}
       <path d="M100 46 v12 M90 48 l3 10 M110 48 l-3 10" stroke="${d}" stroke-width="4" stroke-linecap="round"/>
@@ -323,7 +368,7 @@ const Buddies = (() => {
       <path d="M95 98 h10 l-5 6z" fill="#ff4f8b" ${OL(3)}/>
       <path d="M100 104 q-6 8 -13 4 M100 104 q6 8 13 4" ${OL(3)} fill="none"/>
       <path d="M58 96 h-18 M60 104 h-16 M142 96 h18 M140 104 h16" ${OL(3)}/>
-      <path d="M74 122 Q100 134 126 122 L126 130 Q100 142 74 130z" fill="#ff4f4f" ${OL(3)}/><circle cx="100" cy="137" r="6" fill="#ffd23f" ${OL(3)}/>
+      <path d="M74 122 Q100 134 126 122 L126 130 Q100 142 74 130z" fill="url(#gRed)" ${OL(3)}/><circle cx="100" cy="137" r="6" fill="url(#gGold)" ${OL(3)}/>
       <g transform="translate(152 36)"><g class="bird"><ellipse cx="0" cy="0" rx="13" ry="10" fill="#4fc3ff" ${OL(3)}/><path d="M-4 -2 l-12 -9 l4 12z" fill="#2a8fe0" ${OL(2)}/><circle cx="5" cy="-2" r="2.5" fill="${K}"/><path d="M12 0 l7 2 l-7 3z" fill="#ffb31a" ${OL(2)}/></g></g>
     `)}`;
     const king = f === 4;
@@ -337,12 +382,12 @@ const Buddies = (() => {
         ${blob(id + 'p1', 'ellipse cx="84" cy="183" rx="14" ry="7"', cb, cd, null, 5)}${blob(id + 'p2', 'ellipse cx="116" cy="183" rx="14" ry="7"', cb, cd, null, 5)}
         ${blob(id + 'b', 'path d="M100 86 Q70 88 68 122 Q68 156 100 158 Q132 156 132 122 Q130 88 100 86z"', cb, cd, [80, 102])}
         <ellipse cx="100" cy="124" rx="16" ry="24" fill="#fff1d6" ${OL(4)}/>
-        <path d="M70 140 Q100 148 130 140" stroke="#8a4f1c" stroke-width="7" fill="none"/><rect x="93" y="137" width="14" height="10" rx="2" fill="#ffd23f" ${OL(3)}/>
+        <path d="M70 140 Q100 148 130 140" stroke="#8a4f1c" stroke-width="7" fill="none"/><rect x="93" y="137" width="14" height="10" rx="2" fill="url(#gGold)" ${OL(3)}/>
         ${limb('M74 102 Q52 120 72 136', cb, 13)}
         ${limb('M126 100 Q150 94 152 74', cb, 13)}
         ${blob(id + 'fist', 'circle cx="152" cy="68" r="10"', cb, cd, null, 5)}
         ${king ? `<path d="M100 2 l10 14 l16 -6 l2 16 l16 2 l-6 16 l14 10 l-14 10 l6 16 l-16 2 l-2 16 l-16 -6 l-10 14 l-10 -14 l-16 6 l-2 -16 l-16 -2 l6 -16 l-14 -10 l14 -10 l-6 -16 l16 -2 l2 -16 l16 6z" fill="#e0620f" ${OL(5)}/>` : ''}
-        <path d="M70 46 L72 14 L94 34z M130 46 L128 14 L106 34z" fill="${cb}" ${OL(5)}/>
+        ${blob(id + 'e', 'path d="M70 46 L72 14 L94 34z M130 46 L128 14 L106 34z"', cb, cd, null, 5)}
         <path d="M76 38 L77 24 L88 34z M124 38 L123 24 L112 34z" fill="#ff9fc0"/>
         ${blob(id + 'h', 'ellipse cx="100" cy="58" rx="34" ry="30"', cb, cd, [80, 40])}
         ${eye(88, 58, 8, '#3bd16f')}${eye(112, 58, 8, '#3bd16f')}
@@ -355,9 +400,16 @@ const Buddies = (() => {
   }
 
   const DRAW = { space: robot, dino, magic: fairy, nature: kitten };
+  const TEXTURES = {
+    dino: { b: 'pScale', h: 'pScale', t: 'pScale', l1: 'pScale', l2: 'pScale' },
+    space: { b: 'pPanel', h: 'pPanel' },
+    nature: { b: 'pTabby', h: 'pTabby', k: 'pTabby' },
+    magic: { d: 'pDots', hb: 'pHair', hf: 'pHair', bud: 'pDots' }
+  };
   function svg(theme, successes, cls = 'buddy') {
     const lv = levelOf(successes || 0);
-    return `<svg viewBox="0 0 200 200" class="${cls} lv${lv} tier${tier(lv)}" aria-hidden="true">${DRAW[theme](lv)}</svg>`;
+    TEX = TEXTURES[theme] || {};
+    return `<svg viewBox="0 0 200 200" class="${cls} lv${lv} tier${tier(lv)}" aria-hidden="true">${SHARED}${DRAW[theme](lv)}</svg>`;
   }
 
   // Moves: a short animation of the whole companion. Resolves when it ends.
