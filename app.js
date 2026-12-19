@@ -450,7 +450,7 @@ async function play(stage) {
   async function settle(ok) {
     if (ok) {
       results[idx] = tries === 0 ? 1 : 0.5;
-      celebrate();
+      await celebrate();
       bubble(['כל הכבוד!', 'מצוין!', 'יפה מאוד!', 'נהדר!'][Math.floor(Math.random() * 4)]);
       await Speech.say('כל הכבוד');
       next();
@@ -509,7 +509,7 @@ async function play(stage) {
     if (!missed || tries > 0) {
       ws.forEach((_, i) => { const el = app.querySelector(`[data-w="${i}"]`); if (el && !marks[i]) el.className = 'miss'; });
       results[idx] = marks.reduce((a, m) => a + (m || 0), 0) / ws.length;
-      if (!missed) { celebrate(); bubble('כל הכבוד!'); await Speech.say('כל הכבוד'); }
+      if (!missed) { await celebrate(); bubble('כל הכבוד!'); await Speech.say('כל הכבוד'); }
       else { bubble(g('בוא נשמע את המשפט.', 'בואי נשמע את המשפט.')); await hearModel(); }
       setTimeout(next, 900);
     } else {
@@ -557,6 +557,7 @@ async function play(stage) {
 }
 
 function celebrate(big) {
+  const done = Audio16.chime(big);
   const n = big ? 24 : 8;
   for (let i = 0; i < n; i++) {
     const d = document.createElement('div');
@@ -566,6 +567,7 @@ function celebrate(big) {
     document.body.appendChild(d);
     setTimeout(() => d.remove(), 1600);
   }
+  return done;
 }
 
 // ===================== Parents' area =====================

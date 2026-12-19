@@ -234,5 +234,27 @@ const Audio16 = (() => {
     return { heard: true, ok, target: target && target.d, other: other && other.d };
   }
 
-  return { record, trim, play, mfcc, judge, releaseMic, context, SR };
+  // A short bright chime for a success; `big` plays a longer fanfare at the end of a stage.
+  function chime(big) {
+    try {
+      const ac = context(), t0 = ac.currentTime + 0.02;
+      const notes = big ? [523.25, 659.25, 783.99, 1046.5, 1318.5] : [783.99, 1046.5, 1318.5];
+      const step = big ? 0.13 : 0.09;
+      notes.forEach((f, i) => {
+        const t = t0 + i * step;
+        [1, 2].forEach((h, k) => {
+          const o = ac.createOscillator(), g = ac.createGain();
+          o.type = k ? 'sine' : 'triangle'; o.frequency.value = f * h;
+          g.gain.setValueAtTime(0, t);
+          g.gain.linearRampToValueAtTime(k ? 0.05 : 0.22, t + 0.01);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + (big && i === notes.length - 1 ? 0.9 : 0.35));
+          o.connect(g); g.connect(ac.destination);
+          o.start(t); o.stop(t + 1);
+        });
+      });
+      return new Promise(r => setTimeout(r, (notes.length * step + 0.25) * 1000));
+    } catch (e) { return Promise.resolve(); }
+  }
+
+  return { record, trim, play, mfcc, judge, releaseMic, context, chime, SR };
 })();
