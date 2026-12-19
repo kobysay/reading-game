@@ -1,8 +1,6 @@
 """Make the voice clips the child hears (voice/*.mp3) and voice/manifest.json.
 
-Reads the phrase list from tools/phrases.mjs on stdin. Each item may carry `say`, the text
-with niqqud from tools/niqqud.tsv. voice/spoken.json remembers what each clip says, so a clip
-is made again when its spoken text changes. Clips no longer in the list are removed.
+Reads the phrase list from tools/phrases.mjs on stdin. Only missing clips are made.
 Uses a Hebrew neural voice through the edge-tts package.
 """
 import asyncio, json, os, re, sys
@@ -36,20 +34,14 @@ def spoken(text):
     return WORD.sub(lambda m: SAY_AS.get(m.group(0), m.group(0)), text)
 
 
-def to_say(item):
-    return item.get("say") or spoken(item["text"])
-
-
-async def make(item, sem, done):
+async def make(item, sem):
     path = os.path.join(OUT, item["name"] + ".mp3")
-    key = VOICE + "|" + RATE + "|" + to_say(item)
-    if os.path.exists(path) and os.path.getsize(path) > 0 and done.get(item["name"]) == key:
+    if os.path.exists(path) and os.path.getsize(path) > 0:
         return True
     async with sem:
         for attempt in range(3):
             try:
-                await edge_tts.Communicate(to_say(item), VOICE, rate=RATE).save(path)
-                done[item["name"]] = key
+                await edge_tts.Communicate(spoken(item["text"]), VOICE, rate=RATE).save(path)
                 return True
             except Exception as e:  # network hiccup: try again
                 print("retry", item["name"], e, file=sys.stderr)
@@ -60,18 +52,9 @@ async def make(item, sem, done):
 async def main():
     items = json.load(sys.stdin)
     os.makedirs(OUT, exist_ok=True)
-    spoken_path = os.path.join(OUT, "spoken.json")
-    done = json.load(open(spoken_path)) if os.path.exists(spoken_path) else {}
     sem = asyncio.Semaphore(6)
-    ok = await asyncio.gather(*(make(i, sem, done) for i in items))
+    ok = await asyncio.gather(*(make(i, sem) for i in items))
     names = sorted(i["name"] for i, good in zip(items, ok) if good)
-    keep = {i["name"] for i in items}
-    for f in os.listdir(OUT):
-        if f.endswith(".mp3") and f[:-4] not in keep:
-            os.remove(os.path.join(OUT, f))
-    done = {k: v for k, v in sorted(done.items()) if k in keep}
-    with open(spoken_path, "w") as f:
-        json.dump(done, f, ensure_ascii=False, indent=0)
     with open(os.path.join(OUT, "manifest.json"), "w") as f:
         json.dump(names, f)
     print(f"{len(names)} of {len(items)} clips ready")
