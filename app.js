@@ -385,7 +385,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '19';
+const VERSION = '21';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
