@@ -111,6 +111,12 @@ function syllables(word) {
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ===================== Speech: reading aloud and listening =====================
+// Must match tools/phrases.mjs: FNV-1a over UTF-16 code units, as 8 hex digits.
+function clipHash(t) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, '0');
+}
 const Speech = window.Speech = (() => {
   let voice = null;
   function pickVoice() {
@@ -118,6 +124,35 @@ const Speech = window.Speech = (() => {
     voice = vs.find(v => /^he|^iw/i.test(v.lang)) || null;
   }
   if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+  // Ready-made voice clips (voice/<hash>.mp3, numbers voice/n<k>.mp3), made by tools/make_voice.py.
+  const clips = new Set();
+  fetch('voice/manifest.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : []).then(a => a.forEach(x => clips.add(x))).catch(() => {});
+  const clipName = p => typeof p === 'number' ? 'n' + p : clipHash(p);
+  let token = 0, player = null;
+  function playClip(name) {
+    return new Promise(res => {
+      const a = new Audio('voice/' + name + '.mp3');
+      player = a;
+      a.onended = res; a.onerror = () => res(false);
+      a.play().then(() => {}, () => res(false));
+    });
+  }
+  // Say a phrase, or a list of parts (strings and numbers). Uses clips when every part has one.
+  async function speak(parts) {
+    parts = (Array.isArray(parts) ? parts : [parts]).filter(x => x !== '' && x != null);
+    if (!parts.length) return;
+    const my = ++token;
+    if (player) { try { player.pause(); } catch (e) {} }
+    if (parts.every(p => clips.has(clipName(p)))) {
+      for (const p of parts) {
+        if (my !== token) return;
+        const ok = await playClip(clipName(p));
+        if (ok === false) return say(parts.join(' '));
+      }
+      return;
+    }
+    return say(parts.join(' '));
+  }
   let failedWay = 0; // remembers which way failed, so later lines start with one that works
   let current = null; // keep a reference: Chrome drops utterances that are garbage-collected
   function say(text) {
@@ -187,7 +222,7 @@ const Speech = window.Speech = (() => {
     });
     return { done, stop: () => stopFn() };
   }
-  return { say, listen, voiceInfo, canListen: !!Rec };
+  return { say: speak, tts: say, listen, voiceInfo, hasClips: () => clips.size > 0, canListen: !!Rec };
 })();
 
 // ===================== Themes =====================
@@ -207,15 +242,17 @@ const GEM = `<svg viewBox="0 0 24 24" class="gem" aria-hidden="true"><path d="M6
 
 // A speaker button that reads an instruction aloud. `text` is read as given;
 // el: read the current text of the element with that id instead.
-const SAY = (text, el) => `<span role="button" tabindex="0" class="say" ${el ? `data-say-el="${el}"` : `data-say="${esc(text)}"`} aria-label="הקראה">${SPK}</span>`;
+const SAY = (text, el) => `<span role="button" tabindex="0" class="say" ${el ? `data-say-el="${el}"` : `data-say="${esc(JSON.stringify(text))}"`} aria-label="הקראה">${SPK}</span>`;
 document.addEventListener('click', e => {
   const b = e.target.closest('.say');
   if (!b) return;
   e.stopPropagation(); e.preventDefault();
-  const t = b.dataset.sayEl ? (document.getElementById(b.dataset.sayEl) || {}).textContent : b.dataset.say;
+  let t;
+  if (b.dataset.sayEl) { const el = document.getElementById(b.dataset.sayEl); t = el && (el.dataset.parts ? JSON.parse(el.dataset.parts) : el.textContent); }
+  else t = JSON.parse(b.dataset.say);
   if (t) Speech.say(t);
   const v = Speech.voiceInfo();
-  if (!v.ok) toast(VOICE_HELP);
+  if (!v.ok && !Speech.hasClips()) toast(VOICE_HELP);
 }, true);
 const VOICE_HELP = 'לא נמצא במכשיר קול שמקריא עברית. באנדרואיד: הגדרות › מערכת › שפות וקלט › פלט של טקסט לדיבור › מנוע Google › התקנת נתוני קול › עברית. באייפד: הגדרות › נגישות › תוכן מוקרא › קולות › עברית.';
 function toast(text) {
@@ -225,7 +262,7 @@ function toast(text) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 9000);
 }
 
-const VERSION = '5';
+const VERSION = '6';
 
 // ===================== App state =====================
 const S = { player: null, sheet: null, theme: 'space', stage: null };
@@ -326,7 +363,7 @@ async function sheetList() {
     <section><h2 class="ask">${g('בחר', 'בחרי')} דף קריאה ${SAY(g('בחר דף קריאה. כל דף הוא שבוע של קריאה. לחץ על המספר של הדף.', 'בחרי דף קריאה. כל דף הוא שבוע של קריאה. לחצי על המספר של הדף.'))}</h2>
       <div class="sheets">${ss.map((s, i) => {
         const t = sheetTotal(scs[i]);
-        return `<button class="sheet" data-id="${esc(s.id)}"><span class="num">${i + 1}</span><b>${esc(s.title)} ${SAY(`דף מספר ${i + 1}. יש לך ${t} יהלומים בדף הזה.`)}</b>
+        return `<button class="sheet" data-id="${esc(s.id)}"><span class="num">${i + 1}</span><b>${esc(s.title)} ${SAY(['דף מספר', i + 1, 'יש לך', t, 'יהלומים בדף הזה.'])}</b>
           <span class="stars">${STAGES.map(st => `<i class="${(scs[i].stages[st.id] || {}).best ? 'done' : ''}"></i>`).join('')}</span>
           <small>${GEM}${t} מתוך 300</small></button>`;
       }).join('') || `<p class="hint ask">עוד אין דפים. ההורה צריך להוסיף דף בכניסת הורים. ${SAY('עוד אין דפים. בקשו מאבא או מאמא להוסיף דף.')}</p>`}</div>
@@ -425,10 +462,10 @@ async function play(stage) {
     on('#again', 'click', () => Speech.say(intro));
     on('#hear', 'click', hearModel);
   }
-  const bubble = t => { const b = app.querySelector('#bubble'); if (b) b.textContent = t; };
+  const bubble = (...parts) => { const b = app.querySelector('#bubble'); if (b) { b.textContent = parts.join(' '); b.dataset.parts = JSON.stringify(parts); } };
   async function hearModel() {
     if (refs[idx]) await Audio16.play(refs[idx]);
-    else await Speech.say(bare(items[idx]));
+    else await Speech.tts(bare(items[idx]));
   }
 
   function render() {
@@ -442,7 +479,7 @@ async function play(stage) {
       const ws = it.split(/\s+/);
       frame(`<div class="target story">${ws.map((w, i) => `<span data-w="${i}">${esc(w)}</span>`).join(' ')}</div>`);
     }
-    bubble(intro + ' ' + g('כדי לשמוע איך קוראים, לחץ על שמע.', 'כדי לשמוע איך קוראים, לחצי על שמעי.'));
+    bubble(intro, g('כדי לשמוע איך קוראים, לחץ על שמע.', 'כדי לשמוע איך קוראים, לחצי על שמעי.'));
     app.querySelector('#mic').onclick = attempt;
     if (idx === 0 && tries === 0) Speech.say(intro);
   }
@@ -580,7 +617,7 @@ async function play(stage) {
     show(`
       <section class="result">
         ${th.svg()}
-        <h1 class="ask" id="restitle">${gems === 100 ? 'קריאה מושלמת!' : 'סיימת את השלב!'} ${SAY(`${gems === 100 ? 'קריאה מושלמת!' : 'סיימת את השלב!'} ${g('זכית', 'זכית')} ב ${gems} יהלומים. ${g('לחץ על לשלבים כדי לבחור שלב אחר, או על לשחק שוב.', 'לחצי על לשלבים כדי לבחור שלב אחר, או על לשחק שוב.')}`)}</h1>
+        <h1 class="ask" id="restitle">${gems === 100 ? 'קריאה מושלמת!' : 'סיימת את השלב!'} ${SAY([gems === 100 ? 'קריאה מושלמת!' : 'סיימת את השלב!', 'קיבלת', gems, 'יהלומים!', g('לחץ על לשלבים כדי לבחור שלב אחר, או על לשחק שוב.', 'לחצי על לשלבים כדי לבחור שלב אחר, או על לשחק שוב.')])}</h1>
         <p class="won">${GEM}<b id="count">0</b></p>
         <p>${prev.best && prev.best > gems ? `השיא שלך בשלב הזה: ${prev.best}` : ''}</p>
         <div class="row"><button class="go" id="map">לשלבים</button><button class="ghost" id="replay">לשחק שוב</button></div>
@@ -588,7 +625,7 @@ async function play(stage) {
     let c = 0; const el = app.querySelector('#count');
     const tick = () => { c = Math.min(gems, c + Math.max(1, Math.round(gems / 30))); el.textContent = c; if (c < gems) requestAnimationFrame(tick); };
     tick(); celebrate(true);
-    Speech.say(gems === 100 ? `קריאה מושלמת! זכית במאה יהלומים` : `${g('זכית', 'זכית')} ב ${gems} יהלומים`);
+    Speech.say([gems === 100 ? 'קריאה מושלמת!' : 'סיימת את השלב!', 'קיבלת', gems, 'יהלומים!']);
     on('#map', 'click', stageMap);
     on('#replay', 'click', () => play(stage));
   }
@@ -673,17 +710,18 @@ async function admin() {
     </section>`);
   const vs = () => {
     const v = Speech.voiceInfo();
-    app.querySelector('#voicestat').textContent = v.ok ? `נמצא קול עברי: ${v.name}` : VOICE_HELP;
+    app.querySelector('#voicestat').textContent = Speech.hasClips() ? 'ההוראות לילד מושמעות מקבצי שמע מוכנים. הקול של הטאבלט משמש רק למילים שלא הוקלטו.' : (v.ok ? `נמצא קול עברי: ${v.name}` : VOICE_HELP);
   };
   vs(); setTimeout(vs, 1500);
   on('#testvoice', 'click', () => {
-    Speech.say('שלום! אני מקריא את ההוראות בעברית.');
+    Speech.tts('שלום! אני מקריא את ההוראות בעברית.');
     const report = () => {
       const all = 'speechSynthesis' in window ? speechSynthesis.getVoices() : [];
       const he = all.filter(v => /^(he|iw)/i.test(v.lang));
       const v = Speech.voiceInfo();
       app.querySelector('#voicestat').textContent = [
         `גרסה: ${VERSION}`,
+        `קבצי שמע מוכנים: ${Speech.hasClips() ? 'כן' : 'לא נטענו'}`,
         `קולות במכשיר: ${all.length}`,
         `קולות עבריים: ${he.map(x => x.name + ' (' + x.lang + (x.localService ? ', מקומי' : ', ברשת') + ')').join(', ') || 'אין'}`,
         `קול שנבחר: ${v.ok ? v.name : 'אין'}`,

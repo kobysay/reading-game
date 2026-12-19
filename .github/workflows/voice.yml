@@ -1,0 +1,34 @@
+name: Make voice clips
+
+on:
+  push:
+    branches: [main]
+    paths: [app.js, tools/**, .github/workflows/voice.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: voice
+
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "edge-tts>=7,<8"
+      - run: node tools/phrases.mjs | python tools/make_voice.py
+      - name: Commit new clips
+        run: |
+          git config user.name "voice-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add voice
+          git diff --cached --quiet && exit 0
+          git commit -m "Update voice clips"
+          git push
