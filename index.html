@@ -79,7 +79,7 @@ textarea{font-family:'Noto Sans Hebrew',Rubik,sans-serif;line-height:1.8}
 /* themes */
 .themes{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:20px}
 .theme{padding:16px 16px 18px;display:flex;flex-direction:column;align-items:center;gap:6px;color:#fff;border-radius:32px;box-shadow:0 8px 0 rgba(0,0,0,.22),inset 0 -6px 0 rgba(0,0,0,.15);border:5px solid rgba(255,255,255,.7)}
-.theme .buddy{width:170px;height:170px;filter:drop-shadow(0 6px 0 rgba(0,0,0,.15))}
+.theme .buddy{width:170px;height:170px}
 .theme b{font-size:25px;text-shadow:0 2px 0 rgba(0,0,0,.25)}
 .t-space{background:radial-gradient(circle at 50% 20%,#3b4fd8,#0b1033)}.t-dino{background:linear-gradient(#84cc16,#15803d)}
 .t-magic{background:linear-gradient(#c026d3,#581c87)}.t-nature{background:linear-gradient(#38bdf8,#0d9488)}
@@ -95,7 +95,7 @@ textarea{font-family:'Noto Sans Hebrew',Rubik,sans-serif;line-height:1.8}
 @keyframes pop{from{transform:scale(.4)}}@keyframes fade{from{opacity:0}}
 /* stage map */
 .map .guide{display:flex;align-items:center;gap:16px;margin-bottom:16px}
-.guide .buddy{width:150px;height:150px;flex:none;filter:drop-shadow(0 6px 0 rgba(0,0,0,.12))}
+.guide .buddy{width:150px;height:150px;flex:none}
 .guide.small .buddy{width:120px;height:120px}
 .bubble{position:relative;background:var(--card);color:var(--cardink);padding:16px 20px;border-radius:26px;font-size:22px;font-weight:700;margin:0;flex:1;box-shadow:0 6px 0 var(--edge)}
 .bubble::before{content:"";position:absolute;right:-12px;top:24px;border:12px solid transparent;border-left-color:var(--card);border-right:0}
@@ -185,22 +185,10 @@ h1{font-size:clamp(28px,4.6vw,44px);letter-spacing:0}
 .lvbar i{background:repeating-linear-gradient(-45deg,#ffd23f 0 8px,#ffb31a 8px 16px)}
 /* companion: idle life */
 .buddy{overflow:visible;transform-origin:50% 95%}
-.buddy .char{transform-box:fill-box;transform-origin:50% 100%;animation:breathe 2.6s ease-in-out infinite}
-@keyframes breathe{50%{transform:scale(1.025,.975)}}
-.buddy .eye{transform-box:fill-box;transform-origin:center;animation:blink 4.5s infinite}
-@keyframes blink{0%,93%,100%{transform:scaleY(1)}95%{transform:scaleY(.08)}}
-.buddy .flame{transform-box:fill-box;transform-origin:50% 0;animation:flick .25s ease-in-out infinite alternate}
-@keyframes flick{to{transform:scaleY(.75)}}
-.buddy .wing{transform-box:fill-box;transform-origin:50% 80%;animation:flap 1.4s ease-in-out infinite}
-@keyframes flap{50%{transform:scaleX(.9) translateY(-2px)}}
-.buddy .tail{transform-box:fill-box;transform-origin:0 100%;animation:wag 1.6s ease-in-out infinite}
-@keyframes wag{50%{transform:rotate(8deg)}}
-.buddy .twinkle{transform-box:fill-box;transform-origin:center;animation:twinkle 1.3s ease-in-out infinite}
-@keyframes twinkle{50%{transform:scale(.6);opacity:.6}}
-.buddy .bird{transform-box:fill-box;transform-origin:center;animation:float 2s ease-in-out infinite}
-@keyframes float{50%{transform:translateY(-6px)}}
-.buddy .aura{transform-box:fill-box;transform-origin:center;animation:auraP 1.8s ease-in-out infinite}
-@keyframes auraP{50%{transform:scale(1.08);opacity:.7}}
+buddy-view{display:block}
+buddy-view canvas{display:block;width:100%;height:100%;pointer-events:none;transform-origin:50% 95%}
+/* the first level of a form is a little smaller than the next one */
+.buddy.young canvas{transform:scale(.92)}
 /* companion: moves */
 .buddy.mv-jump{animation:mvJump .8s ease}
 @keyframes mvJump{15%{transform:scale(1.18,.8)}40%{transform:translateY(-38%) scale(.9,1.12)}62%{transform:translateY(0) scale(1.18,.82)}80%{transform:scale(.95,1.05)}}
@@ -234,8 +222,8 @@ h1{font-size:clamp(28px,4.6vw,44px);letter-spacing:0}
 </head>
 <body>
 <main id="app"><p class="big">טוען...</p></main>
-<script src="audio.js?v=24"></script>
-<script src="buddies.js?v=24"></script>
-<script src="app.js?v=24"></script>
+<script src="audio.js?v=25"></script>
+<script src="buddies.js?v=25"></script>
+<script src="app.js?v=25"></script>
 </body>
 </html>
